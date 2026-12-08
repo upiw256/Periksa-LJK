@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=MGA OMR Scanner
+Comment=Pemindaian dan koreksi lembar jawaban
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/mga-omr-scanner %u
+Terminal=false
+Type=Application
+Icon=mga-omr-scanner
+Categories=Utility;
+StartupWMClass=mga-omr-scanner
+
+ 

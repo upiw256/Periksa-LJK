@@ -8,9 +8,29 @@ import * as grading$0 from "../grading/models.js";
 // @ts-ignore: Unused imports
 import * as imaging$0 from "../imaging/models.js";
 
+export interface AnswerCrop {
+    "optionCode": string;
+    "optionLabel": string;
+    "preview": string;
+}
+
+export interface AnswerKeyExcelDownload {
+    "fileName": string;
+    "dataBase64": string;
+}
+
+export interface AnswerKeyExcelInput {
+    "examId": number;
+    "expectedItemCount": number;
+    "fileName": string;
+    "dataBase64": string;
+}
+
 export interface GradingHistoryItem {
     "sessionId": number;
     "sheetId": number;
+    "studentId": number;
+    "studentName": string;
     "scannedAt": string;
     "source": string;
     "sheetStatus": string;
@@ -32,16 +52,65 @@ export interface ImportResult {
 
 export interface ImportedScanInput {
     "examId": number;
+    "sessionId": number;
     "fileName": string;
     "mimeType": string;
     "pageNumber": number;
     "pageCount": number;
     "dataBase64": string;
+    "paperSize": string;
+    "orientation": string;
+}
+
+export interface ManualAnswerInput {
+    "sheetId": number;
+    "sectionCode": string;
+    "questionNumber": number;
+    "subquestionNumber": number;
+    "selectedAnswers": string[] | null;
+    "actorName": string;
+    "reason": string;
+}
+
+export interface ManualSectionInput {
+    "sheetId": number;
+    "sectionCode": string;
+    "regionX": number;
+    "regionY": number;
+    "regionWidth": number;
+    "regionHeight": number;
+    "actorName": string;
+    "reason": string;
+}
+
+export interface OMRLearningStatus {
+    "examId": number;
+    "examName": string;
+    "sectionCode": string;
+    "corrections": number;
+    "samples": number;
+    "sheets": number;
+    "positive": number;
+    "negative": number;
+    "active": boolean;
+    "balancedAccuracy": number;
+    "precision": number;
+    "recall": number;
+    "reason": string;
+    "modelVersion": string;
+}
+
+export interface ScanBatchState {
+    "sessionId": number;
+    "totalPages": number;
+    "completedPages": number[] | null;
 }
 
 export interface ScanHistoryItem {
     "sessionId": number;
     "sheetId": number;
+    "studentName": string;
+    "duplicateOfSheetId": number;
     "scannedAt": string;
     "source": string;
     "status": string;
@@ -56,21 +125,32 @@ export interface ScanHistoryItem {
 
 export interface ScanInput {
     "examId": number;
+    "sessionId": number;
+    "pageNumber": number;
     "deviceId": string;
     "resolution": number;
     "orientation": string;
+    "paperSize": string;
 }
 
 export interface ScanOutput {
     "sessionId": number;
     "sheetId": number;
+    "pageNumber": number;
+    "pageCount": number;
+    "studentId": number;
+    "studentName": string;
+    "duplicateOfSheetId": number;
     "path": string;
     "preview": string;
+    "grayscalePreview": string;
     "sha256": string;
     "processedPath": string;
     "processedPreview": string;
     "threshold": number;
     "sourceName": string;
+    "paperSize": string;
+    "pageOrientation": string;
     "pageWarning": string;
     "overlayPath": string;
     "overlayPreview": string;
@@ -80,4 +160,33 @@ export interface ScanOutput {
     "answers": imaging$0.AnswerReading[] | null;
     "grading": grading$0.Result | null;
     "gradingNotice": string;
+}
+
+export interface StudentAnswerDetail {
+    "sectionCode": string;
+    "questionNumber": number;
+    "subquestionNumber": number;
+    "selectedAnswers": string[] | null;
+    "readingStatus": string;
+    "confidence": number;
+    "reason": string;
+}
+
+export interface VerificationQueueItem {
+    "examId": number;
+    "examName": string;
+    "sheetId": number;
+    "scannedAt": string;
+    "source": string;
+    "reviewCount": number;
+}
+
+export interface VerifiedAnswerInput {
+    "sheetId": number;
+    "sectionCode": string;
+    "questionNumber": number;
+    "subquestionNumber": number;
+    "selectedAnswers": string[] | null;
+    "actorName": string;
+    "reason": string;
 }

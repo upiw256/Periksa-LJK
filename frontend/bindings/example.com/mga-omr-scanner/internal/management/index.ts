@@ -7,10 +7,20 @@ export {
 };
 
 export type {
+    AnswerCrop,
+    AnswerKeyExcelDownload,
+    AnswerKeyExcelInput,
     GradingHistoryItem,
     ImportResult,
     ImportedScanInput,
+    ManualAnswerInput,
+    ManualSectionInput,
+    OMRLearningStatus,
+    ScanBatchState,
     ScanHistoryItem,
     ScanInput,
-    ScanOutput
+    ScanOutput,
+    StudentAnswerDetail,
+    VerificationQueueItem,
+    VerifiedAnswerInput
 } from "./models.js";

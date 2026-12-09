@@ -1,18 +1,19 @@
-﻿import { FormEvent, ReactNode, type ChangeEvent, useEffect, useRef, useState } from 'react'
+import { FormEvent, Fragment, ReactNode, type ChangeEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
 import * as Management from '../bindings/example.com/mga-omr-scanner/internal/management/service'
 import type { Student, Input as StudentInput } from '../bindings/example.com/mga-omr-scanner/internal/students/models'
 import type { Exam, Input as ExamInput, Template } from '../bindings/example.com/mga-omr-scanner/internal/exams/models'
 import type { AnswerKey, ItemInput } from '../bindings/example.com/mga-omr-scanner/internal/answerkeys/models'
 import type { Device } from '../bindings/example.com/mga-omr-scanner/internal/scanner/models'
 import type { Definition } from '../bindings/example.com/mga-omr-scanner/internal/template/models'
+import type { OMRLearningStatus } from '../bindings/example.com/mga-omr-scanner/internal/management/models'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 type Page = 'dashboard' | 'students' | 'exams' | 'keys' | 'scan' | 'verify' | 'results' | 'settings'
 
-async function renderPDFPage(pdfDocument: PDFDocumentProxy, pageNumber: number) {
+async function renderPDFPage(pdfDocument: PDFDocumentProxy, pageNumber: number, dpi = 600) {
   const page = await pdfDocument.getPage(pageNumber)
-  let scale = 300 / 72
+  let scale = dpi / 72
   let viewport = page.getViewport({ scale })
   const pixels = viewport.width * viewport.height
   if (pixels > 48_000_000) {
@@ -26,6 +27,41 @@ async function renderPDFPage(pdfDocument: PDFDocumentProxy, pageNumber: number) 
   if (!context) throw new Error('Canvas tidak tersedia untuk merender halaman PDF.')
   await page.render({ canvas, canvasContext: context, viewport }).promise
   return canvas.toDataURL('image/jpeg', 0.94)
+}
+
+type SectionImage = { section: 'A' | 'B' | 'C'; label: string; dataUrl: string }
+
+async function sliceAnswerSections(dataUrl: string, definition: Definition): Promise<SectionImage[]> {
+  const source = new Image()
+  source.src = dataUrl
+  await source.decode()
+  const pageWidth = definition.page.width
+  const pageHeight = definition.page.height
+  if (pageWidth <= 0 || pageHeight <= 0 || !definition.areas?.length) throw new Error('Area bagian jawaban tidak tersedia di template.')
+  const scaleX = source.naturalWidth / pageWidth
+  const scaleY = source.naturalHeight / pageHeight
+  const sections: SectionImage[] = []
+  const labels = { A: 'PG single', B: 'PG campuran', C: 'Kompleks' } as const
+  for (const section of ['A', 'B', 'C'] as const) {
+    const areas = definition.areas.filter((area) => area.section === section)
+    if (!areas.length) continue
+    const left = Math.max(0, Math.min(...areas.map((area) => area.x)) - 22)
+    const top = Math.max(0, Math.min(...areas.map((area) => area.y)) - (section === 'C' ? 42 : 32))
+    const right = Math.min(pageWidth, Math.max(...areas.map((area) => area.x + area.width)) + 22)
+    const bottom = Math.min(pageHeight, Math.max(...areas.map((area) => area.y + area.height)) + 18)
+    const x = Math.round(left * scaleX)
+    const y = Math.round(top * scaleY)
+    const width = Math.max(1, Math.min(source.naturalWidth - x, Math.round((right - left) * scaleX)))
+    const height = Math.max(1, Math.min(source.naturalHeight - y, Math.round((bottom - top) * scaleY)))
+    const canvas = window.document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error(`Canvas crop bagian ${section} tidak tersedia.`)
+    context.drawImage(source, x, y, width, height, 0, 0, width, height)
+    sections.push({ section, label: labels[section], dataUrl: canvas.toDataURL('image/jpeg', 0.96) })
+  }
+  return sections
 }
 
 const navigation: { id: Page; label: string; mark: string; section: string }[] = [
@@ -125,8 +161,10 @@ function App() {
         {page === 'exams' && <ExamsPage />}
         {page === 'keys' && <AnswerKeysPage />}
         {page === 'scan' && <ScanPage />}
+        {page === 'verify' && <VerificationPage />}
         {page === 'results' && <ResultsPage openPage={openPage} />}
-        {!['dashboard', 'students', 'exams', 'keys', 'scan', 'results'].includes(page) && <ComingSoon pageLabel={pageLabel} openPage={openPage} />}
+        {page === 'settings' && <OMRLearningPage />}
+        {!['dashboard', 'students', 'exams', 'keys', 'scan', 'verify', 'results', 'settings'].includes(page) && <ComingSoon pageLabel={pageLabel} openPage={openPage} />}
       </main>
     </div>
   )
@@ -155,6 +193,7 @@ function StudentsPage() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  const [downloadingStudentTemplate, setDownloadingStudentTemplate] = useState(false)
   const [editing, setEditing] = useState<Student | null>(null)
   const [form, setForm] = useState<StudentInput>({ fullName: '', nisn: '', participantNumber: '', className: '' })
   const [reload, setReload] = useState(0)
@@ -165,8 +204,20 @@ function StudentsPage() {
   const edit = (student: Student) => { setEditing(student); setForm({ fullName: student.fullName, nisn: student.nisn, participantNumber: student.participantNumber, className: student.className }) }
   const remove = async (student: Student) => { if (!window.confirm(`Hapus data ${student.fullName}?`)) return; setError(''); setMessage(''); try { await Management.DeleteStudent(student.id); setMessage('Data siswa dihapus.'); setReload((value) => value + 1) } catch (err) { setError((err as Error).message || 'Data siswa gagal dihapus.') } }
   const importFile = async () => { setError(''); setMessage(''); try { const path = await Management.ChooseStudentImportFile(); if (!path) return; const result = await Management.ImportStudents(path); setMessage(`${result.imported} data siswa berhasil diimpor.`); setReload((value) => value + 1) } catch (err) { setError((err as Error).message || 'Impor gagal. Periksa format file dan data duplikat.') } }
+  const downloadTemplate = async () => {
+    setError(''); setMessage(''); setDownloadingStudentTemplate(true)
+    try {
+      const file = await Management.DownloadStudentImportTemplate()
+      const binary = window.atob(file.dataBase64)
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+      const link = window.document.createElement('a'); link.href = url; link.download = file.fileName; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setMessage('Template data siswa berhasil diunduh.')
+    } catch (err) { setError((err as Error).message || 'Template data siswa gagal dibuat.') }
+    finally { setDownloadingStudentTemplate(false) }
+  }
   return <section className="management-page mx-auto max-w-[1320px] px-4 py-7 md:px-9 md:py-9">
-    <PageHeading kicker="DATA SEKOLAH · 01" title="Data siswa" description="Kelola identitas peserta dan impor daftar siswa. NISN dan nomor peserta tetap opsional sampai kebijakan sekolah ditetapkan." action={<button className={secondaryButton} onClick={importFile}>Impor CSV / XLSX</button>} />
+    <PageHeading kicker="DATA SEKOLAH · 01" title="Data siswa" description="Kelola identitas peserta dan impor daftar siswa. NISN dan nomor peserta tetap opsional sampai kebijakan sekolah ditetapkan." action={<div className="flex flex-wrap gap-2"><button type="button" className={secondaryButton} onClick={() => void downloadTemplate()} disabled={downloadingStudentTemplate}>{downloadingStudentTemplate ? "Menyiapkan template..." : "Unduh template Excel"}</button><button type="button" className={secondaryButton} onClick={importFile}>Impor CSV / XLSX</button></div>} />
     {error && <p role="alert" className="mb-4 border border-[#e2a29b] bg-[#351f1d] p-3 text-sm text-[#ffe2df]">{error}</p>}{message && <p role="status" className="mb-4 border border-[#9edbb2] bg-[#1d3028] p-3 text-sm text-[#e1f5e7]">{message}</p>}
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 border border-[#71817b] bg-[#151e20]"><div className="flex flex-col gap-3 border-b border-[#71817b] p-4 sm:flex-row sm:items-center sm:justify-between"><h3 className="text-sm font-semibold text-[#edf3ef]">Daftar siswa <span className="ml-1 font-mono text-xs text-[#c1cdc8]">{loading ? '…' : rows.length}</span></h3><label className="w-full sm:max-w-[280px]"><span className="sr-only">Cari nama, NISN, nomor peserta, atau kelas</span><input className={inputClass} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cari siswa…" /></label></div>
@@ -211,6 +262,8 @@ function AnswerKeysPage() {
   const [expected, setExpected] = useState(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   useEffect(() => { Management.ListExams('').then((rows) => { const list = rows ?? []; setExams(list); if (list.length) setExamId(list[0].id) }).catch((err: Error) => setError(err.message || 'Daftar ujian gagal dimuat.')).finally(() => setLoading(false)) }, [])
@@ -234,10 +287,40 @@ function AnswerKeysPage() {
   const missingCategory = items.some((item) => item.sectionCode === 'C' && !categoryChoices(item.questionNumber).includes(item.correctAnswers?.[0] ?? ''))
   const missingMCMAChoiceCount = items.some((item) => item.sectionCode === 'B' && (item.targetChoiceCount < 1 || item.targetChoiceCount > 5 || (item.correctAnswers?.length ?? 0) !== item.targetChoiceCount))
   const save = async () => { setSaving(true); setError(''); setMessage(''); try { const result = await Management.SaveAnswerKey(examId, Number(expected) || 0, items); setKey(result); setItems(hydrateAnswerItems(result.items)); setMessage(`Kunci jawaban versi ${result.version} tersimpan.`) } catch (err) { setError((err as Error).message || 'Kunci jawaban gagal disimpan.') } finally { setSaving(false) } }
+  const downloadTemplate = async () => {
+    if (!examId || downloadingTemplate) return
+    setDownloadingTemplate(true); setError(''); setMessage('')
+    try {
+      const file = await Management.DownloadAnswerKeyTemplate(examId)
+      const binary = window.atob(file.dataBase64)
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+      const link = window.document.createElement('a'); link.href = url; link.download = file.fileName; link.click(); URL.revokeObjectURL(url)
+      setMessage('Template Excel berhasil diunduh.')
+    } catch (err) { setError((err as Error).message || 'Template Excel gagal dibuat.') }
+    finally { setDownloadingTemplate(false) }
+  }
+  const importTemplate = async (file?: File) => {
+    if (!file) return
+    setError(''); setMessage('')
+    if (!examId) { setError('Pilih ujian sebelum mengimpor kunci.'); return }
+    if (!file.name.toLowerCase().endsWith('.xlsx')) { setError('Pilih file Excel berformat .xlsx.'); return }
+    if (file.size > 12 * 1024 * 1024) { setError('Ukuran file Excel maksimal 12 MB.'); return }
+    setImporting(true)
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      let binary = ''
+      for (let offset = 0; offset < bytes.length; offset += 32768) binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768))
+      const result = await Management.ImportAnswerKeyExcel({ examId, expectedItemCount: Number(expected) || 0, fileName: file.name, dataBase64: window.btoa(binary) })
+      setKey(result); setItems(hydrateAnswerItems(result.items)); setExpected(result.expectedItemCount)
+      setMessage(`Kunci jawaban berhasil diimpor dan disimpan sebagai versi ${result.version}.`)
+    } catch (err) { setError((err as Error).message || 'File Excel gagal diimpor.') }
+    finally { setImporting(false) }
+  }
   const statusText = key ? (key.countMatches ? 'Jumlah sesuai' : key.expectedItemCount ? 'Jumlah item belum sesuai' : 'Jumlah belum diverifikasi') : ''
   return <section className="management-page mx-auto max-w-[1320px] px-4 py-7 md:px-9 md:py-9"><PageHeading kicker="PEMERIKSAAN · 03" title="Kunci jawaban" description="Simpan pilihan benar per jenis soal. Setiap penyimpanan membuat versi baru agar perubahan sebelumnya tetap tercatat." />
     {error && <p role="alert" className="mb-4 border border-[#e2a29b] bg-[#351f1d] p-3 text-sm text-[#ffe2df]">{error}</p>}{message && <p role="status" className="mb-4 border border-[#9edbb2] bg-[#1d3028] p-3 text-sm text-[#e1f5e7]">{message}</p>}
-    {loading && exams.length === 0 ? <p className="border border-[#71817b] bg-[#151e20] p-5 text-sm text-[#c1cdc8]" role="status">Memuat ujian…</p> : exams.length === 0 ? <div className="border border-[#71817b] bg-[#151e20] p-6"><p className="text-sm font-medium text-[#e1eae5]">Belum ada ujian</p><p className="mt-1 text-sm text-[#bdc9c4]">Buat ujian terlebih dahulu sebelum mengisi kunci jawaban.</p></div> : <div className="space-y-5"><div className="flex flex-col gap-4 border border-[#71817b] bg-[#151e20] p-4 sm:flex-row sm:items-end"><label className="block min-w-0 flex-1 text-xs font-medium text-[#dce5e0]">Pilih ujian<select className={`${inputClass} mt-1.5`} value={examId} onChange={(event) => setExamId(Number(event.target.value))}>{exams.map((exam) => <option value={exam.id} key={exam.id}>{exam.name} · {exam.subject}</option>)}</select></label><label className="block text-xs font-medium text-[#dce5e0]">Jumlah item yang diharapkan <span className="font-normal text-[#bdc9c4]">(opsional)</span><input className={`${inputClass} mt-1.5 sm:w-48`} type="number" min="0" value={expected} onChange={(event) => setExpected(Number(event.target.value))} /></label></div>
+    {loading && exams.length === 0 ? <p className="border border-[#71817b] bg-[#151e20] p-5 text-sm text-[#c1cdc8]" role="status">Memuat ujian…</p> : exams.length === 0 ? <div className="border border-[#71817b] bg-[#151e20] p-6"><p className="text-sm font-medium text-[#e1eae5]">Belum ada ujian</p><p className="mt-1 text-sm text-[#bdc9c4]">Buat ujian terlebih dahulu sebelum mengisi kunci jawaban.</p></div> : <div className="space-y-5"><div className="grid gap-4 border border-[#71817b] bg-[#151e20] p-4 md:grid-cols-[minmax(0,1fr)_12rem]"><label className="block min-w-0 text-xs font-medium text-[#dce5e0]">Pilih ujian<select className={`${inputClass} mt-1.5`} value={examId} onChange={(event) => setExamId(Number(event.target.value))}>{exams.map((exam) => <option value={exam.id} key={exam.id}>{exam.name} · {exam.subject}</option>)}</select></label><label className="block text-xs font-medium text-[#dce5e0]">Jumlah item yang diharapkan <span className="font-normal text-[#bdc9c4]">(opsional)</span><input className={`${inputClass} mt-1.5`} type="number" min="0" value={expected} onChange={(event) => setExpected(Number(event.target.value))} /></label><div className="flex flex-wrap items-end gap-3 md:col-span-2"><button type="button" className={secondaryButton} onClick={() => void downloadTemplate()} disabled={downloadingTemplate || importing || loading}>{downloadingTemplate ? 'Menyiapkan template…' : 'Unduh template Excel'}</button><label className="block min-w-0 text-xs font-medium text-[#dce5e0]">Upload kunci Excel (.xlsx)<input className={`${inputClass} mt-1.5 block max-w-full cursor-pointer disabled:cursor-not-allowed file:mr-3 file:border-0 file:bg-[#b4ebc5] file:px-3 file:py-1.5 file:font-medium file:text-[#14251b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c4f1d0]`} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Pilih file template kunci jawaban Excel" disabled={importing || downloadingTemplate || loading} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; void importTemplate(file) }} /></label>{importing && <p role="status" className="text-xs text-[#c6efd1]">Memvalidasi dan menyimpan kunci Excel…</p>}</div></div>
       {key && <div className="flex flex-wrap gap-x-5 gap-y-2 border border-[#71817b] bg-[#1b2727] p-4 text-sm"><span className="text-[#e1eae5]">Versi tersimpan <strong className="font-mono">{key.version}</strong></span><span className="text-[#e1eae5]">Item <strong className="font-mono">{key.actualItemCount}</strong></span><span className={key.countMatches ? 'text-[#c6efd1]' : 'text-[#f4d39c]'}>{statusText}</span><p className="basis-full text-xs text-[#bdc9c4]">{key.coverageMessage}</p></div>}
       <div className="space-y-3">{items.map((item, index) => { const choices = item.sectionCode === 'C' ? categoryChoices(item.questionNumber) : []; const selectedCategory = item.correctAnswers?.[0] ?? ''; return <div className={`grid gap-3 border border-[#71817b] bg-[#151e20] p-4 sm:items-end ${item.sectionCode === 'B' ? 'sm:grid-cols-[110px_90px_minmax(0,1fr)_auto]' : 'sm:grid-cols-[110px_90px_110px_minmax(180px,1fr)_auto]'}`} key={`${index}-${item.sectionCode}-${item.questionNumber}`}><label className="text-xs font-medium text-[#dce5e0]">Bagian<select className={`${inputClass} mt-1.5`} value={item.sectionCode} onChange={(event) => { const section = event.target.value as ItemInput['sectionCode']; updateItem(index, { sectionCode: section, questionType: section === 'A' ? 'single' : section === 'B' ? 'mcma' : 'category', subquestionNumber: section === 'C' ? Math.max(1, item.subquestionNumber) : 0, correctAnswers: section === 'C' ? [] : section === 'B' ? [] : ['A'], targetChoiceCount: 0 }) }}><option value="A">A · PG</option><option value="B">B · MCMA</option><option value="C">C · Kategori</option></select></label><label className="text-xs font-medium text-[#dce5e0]">Nomor<input className={`${inputClass} mt-1.5`} type="number" min="1" value={item.questionNumber} onChange={(event) => updateItem(index, { questionNumber: Number(event.target.value), ...(item.sectionCode === 'C' ? { correctAnswers: [] } : {}) })} /></label>{item.sectionCode === 'C' && (item.subquestionNumber === 1 ? <label className="text-xs font-medium text-[#dce5e0]">Jumlah pernyataan<select className={`${inputClass} mt-1.5`} value={items.filter((entry) => entry.sectionCode === 'C' && entry.questionNumber === item.questionNumber).length} onChange={(event) => setCategoryStatementCount(index, Number(event.target.value))}>{[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count} pernyataan</option>)}</select></label> : <div className="text-xs font-medium text-[#dce5e0]">Pernyataan {item.subquestionNumber}</div>)}{item.sectionCode === 'C' ? <fieldset className="min-w-0 text-xs font-medium text-[#dce5e0]"><legend>Pilih kategori benar</legend>{choices.length ? <div className="mt-1.5 flex flex-wrap gap-2">{choices.map((choice) => <label key={choice} className={`flex min-h-11 cursor-pointer items-center gap-2 border px-3 py-2 text-sm ${selectedCategory === choice ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#e1eae5]'}`}><input className="peer sr-only" type="radio" name={`category-${index}-${item.questionNumber}`} value={choice} checked={selectedCategory === choice} onChange={() => updateItem(index, { correctAnswers: [choice] })} /><span aria-hidden="true" className={`grid h-4 w-4 shrink-0 place-items-center border text-[10px] leading-none text-[#14251b] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#c4f1d0] ${selectedCategory === choice ? 'border-[#b4ebc5] bg-[#b4ebc5]' : 'border-[#71817b] bg-[#101719]'}`}>{selectedCategory === choice ? '✓' : ''}</span><span>{choice}</span></label>)}</div> : <p className="mt-1.5 text-xs text-[#f1ddb9]">Nomor tidak tersedia pada template kategori.</p>}{!selectedCategory && choices.length > 0 && <p className="mt-1 text-xs font-normal text-[#f1ddb9]">Pilih salah satu kategori.</p>}</fieldset>  : item.sectionCode === 'B' ? <fieldset className="grid min-w-0 gap-x-5 gap-y-3 text-xs font-medium text-[#dce5e0] sm:grid-cols-[minmax(150px,0.6fr)_minmax(0,1.4fr)] sm:items-end"><div><legend>Jumlah jawaban benar</legend><select className={`${inputClass} mt-1.5`} value={item.targetChoiceCount} onChange={(event) => updateItem(index, { targetChoiceCount: Number(event.target.value) })}><option value={0}>Tentukan jumlah pilihan</option>{[1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count} pilihan</option>)}</select><p className={`mt-2 text-xs font-normal ${(item.correctAnswers?.length ?? 0) === item.targetChoiceCount && item.targetChoiceCount > 0 ? 'text-[#c6efd1]' : 'text-[#f1ddb9]'}`}>{item.targetChoiceCount ? `${item.correctAnswers?.length ?? 0} dari ${item.targetChoiceCount} pilihan dicentang` : 'Tentukan jumlah jawaban benar terlebih dahulu.'}</p></div><div className="min-w-0"><p>Centang opsi yang benar</p><div className="mt-1.5 flex flex-wrap gap-2">{'ABCDE'.split('').map((choice) => { const checked = (item.correctAnswers ?? []).includes(choice); const limitReached = item.targetChoiceCount > 0 && (item.correctAnswers?.length ?? 0) >= item.targetChoiceCount; return <label key={choice} className={`flex min-h-11 cursor-pointer items-center gap-2 border px-3 py-2 text-sm ${checked ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#e1eae5]'}`}><input className="h-4 w-4 accent-[#b4ebc5]" type="checkbox" checked={checked} disabled={!item.targetChoiceCount || (!checked && limitReached)} onChange={(event) => { const current = item.correctAnswers ?? []; const next = event.target.checked ? [...current, choice] : current.filter((answer) => answer !== choice); updateItem(index, { correctAnswers: next }) }} /><span>{choice}</span></label>})}</div></div></fieldset> : <label className="text-xs font-medium text-[#dce5e0]">Pilihan benar<input className={`${inputClass} mt-1.5`} value={(item.correctAnswers ?? []).join(', ')} onChange={(event) => updateItem(index, { correctAnswers: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} placeholder="A" /></label>}<button type="button" className={`${secondaryButton} !min-h-11`} onClick={() => setItems(items.filter((_, itemIndex) => itemIndex !== index))}>Hapus item</button></div>})}</div>
       <div className="flex flex-wrap gap-2"><button type="button" className={secondaryButton} onClick={addItem}>Tambah item kunci</button><button type="button" className={primaryButton} disabled={saving || loading || items.length === 0 || missingCategory || missingMCMAChoiceCount} onClick={save}>{saving ? 'Menyimpan…' : 'Simpan versi kunci'}</button></div><p className="text-xs leading-5 text-[#bdc9c4]">Bagian A memakai satu pilihan A–E. Bagian B menentukan jumlah jawaban benar, lalu centang opsi A–E sesuai jumlah itu. Bagian C memakai satu kategori sesuai label template. Penilaian dan kelengkapan terhadap template belum diterapkan.</p></div>}
@@ -246,24 +329,42 @@ function AnswerKeysPage() {
 
 function ScanPage() {
   const [exams, setExams] = useState<Exam[]>([])
+  const [students, setStudents] = useState<Student[]>([])
+  const [selectedStudentID, setSelectedStudentID] = useState(() => Number(window.localStorage.getItem('mga-omr-scan-student-id')) || 0)
   const [template, setTemplate] = useState<Definition | null>(null)
   const [scanners, setScanners] = useState<Device[]>([])
   const [examID, setExamID] = useState(() => Number(window.localStorage.getItem('mga-omr-scan-exam-id')) || 0)
   const [deviceID, setDeviceID] = useState('')
   const [source, setSource] = useState<'scanner' | 'upload'>('scanner')
   const [resolution, setResolution] = useState(300)
-  const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait')
+  const [paperSize, setPaperSize] = useState('auto')
+  const [orientation, setOrientation] = useState<'auto' | 'portrait' | 'landscape'>('auto')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [scanning, setScanning] = useState(false)
+  const [scanBatchCount, setScanBatchCount] = useState(() => {
+    const exam = Number(window.localStorage.getItem('mga-omr-scan-exam-id')) || 0
+    try { const saved = JSON.parse(window.localStorage.getItem(`mga-omr-active-scanner-batch-${exam}`) || 'null'); return Number(saved?.totalPages) >= 1 && Number(saved?.totalPages) <= 30 ? Number(saved.totalPages) : 1 } catch { return 1 }
+  })
+  const [scannerProgress, setScannerProgress] = useState(() => {
+    const exam = Number(window.localStorage.getItem('mga-omr-scan-exam-id')) || 0
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(`mga-omr-active-scanner-batch-${exam}`) || 'null')
+      return saved ? `${saved.completedPages?.length ?? 0} dari ${saved.totalPages} lembar tersimpan; sesi siap dilanjutkan.` : ''
+    } catch { return '' }
+  })
   const [error, setError] = useState('')
   const [result, setResult] = useState<Awaited<ReturnType<typeof Management.ScanSheet>> | null>(null)
   const [gradingBusy, setGradingBusy] = useState(false)
   const [scanHistory, setScanHistory] = useState<NonNullable<Awaited<ReturnType<typeof Management.ListScannedSheets>>>>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
+  const [historyDeleting, setHistoryDeleting] = useState(false)
   const [uploadFile, setUploadFile] = useState<File | null>(null)
   const [uploadPreview, setUploadPreview] = useState('')
+  const [uploadSectionImages, setUploadSectionImages] = useState<SectionImage[]>([])
+  const [sectionPreviewLoading, setSectionPreviewLoading] = useState(false)
+  const [sectionPreviewError, setSectionPreviewError] = useState('')
   const [uploadPDF, setUploadPDF] = useState<PDFDocumentProxy | null>(null)
   const [uploadBusy, setUploadBusy] = useState(false)
   const [uploadReading, setUploadReading] = useState(false)
@@ -271,7 +372,7 @@ function ScanPage() {
   const [uploadStatus, setUploadStatus] = useState('')
   const [uploadProgressPercent, setUploadProgressPercent] = useState<number | null>(null)
   const [uploadCandidateName, setUploadCandidateName] = useState('')
-  const [uploadImportedPages, setUploadImportedPages] = useState(0)
+  const [uploadCompletedPages, setUploadCompletedPages] = useState<number[]>([])
   const [uploadError, setUploadError] = useState('')
   const [uploadNotice, setUploadNotice] = useState('')
   const uploadInput = useRef<HTMLInputElement>(null)
@@ -280,9 +381,11 @@ function ScanPage() {
     setRefreshing(true)
     setError('')
     try {
-      const [examRows, devices] = await Promise.all([Management.ListExams(''), Management.ListScanners()])
+      const [examRows, devices, studentRows] = await Promise.all([Management.ListExams(''), Management.ListScanners(), Management.ListStudents('')])
       const availableExams = examRows ?? []
       const availableScanners = devices ?? []
+      setStudents(studentRows ?? [])
+      setSelectedStudentID((current) => { const available = studentRows ?? []; const preferred = Number(window.localStorage.getItem('mga-omr-scan-student-id')) || 0; const selected = available.some((student) => student.id === current) ? current : available.some((student) => student.id === preferred) ? preferred : 0; window.localStorage.setItem('mga-omr-scan-student-id', String(selected)); return selected })
       setExams(availableExams)
       setScanners(availableScanners)
       setExamID((current) => { const preferred = Number(window.localStorage.getItem('mga-omr-scan-exam-id')) || 0; const selected = availableExams.some((exam) => exam.id === current) ? current : availableExams.some((exam) => exam.id === preferred) ? preferred : (availableExams[0]?.id ?? 0); window.localStorage.setItem('mga-omr-scan-exam-id', String(selected)); return selected })
@@ -300,9 +403,21 @@ function ScanPage() {
   useEffect(() => {
     if (!examID) { setTemplate(null); return }
     let active = true
-    Management.GetExamTemplateDefinition(examID).then((definition) => { if (active) { setTemplate(definition); setOrientation(definition.page.orientation as 'portrait' | 'landscape') } }).catch(() => { if (active) setTemplate(null) })
+    Management.GetExamTemplateDefinition(examID).then((definition) => { if (active) setTemplate(definition) }).catch(() => { if (active) setTemplate(null) })
     return () => { active = false }
   }, [examID])
+
+  useEffect(() => {
+    if (!uploadPreview || !template) { setUploadSectionImages([]); setSectionPreviewError(''); setSectionPreviewLoading(false); return }
+    let active = true
+    setSectionPreviewLoading(true)
+    setSectionPreviewError('')
+    sliceAnswerSections(uploadPreview, template)
+      .then((images) => { if (active) setUploadSectionImages(images) })
+      .catch((cause) => { if (active) setSectionPreviewError(cause instanceof Error ? cause.message : 'Crop bagian jawaban gagal dibuat.') })
+      .finally(() => { if (active) setSectionPreviewLoading(false) })
+    return () => { active = false }
+  }, [uploadPreview, template])
 
   useEffect(() => {
     if (!examID) { setScanHistory([]); setResult(null); return }
@@ -340,18 +455,58 @@ function ScanPage() {
     }
   }
 
+  const deleteScanHistory = async () => {
+    if (!examID || historyDeleting || scanHistory.length === 0) return
+    const examName = exams.find((exam) => exam.id === examID)?.name ?? 'ujian ini'
+    if (!window.confirm(`Hapus semua riwayat scan untuk ${examName}? File scan, hasil pembacaan, dan nilai akan dihapus permanen. Data ujian dan kunci jawaban tetap tersimpan.`)) return
+    setHistoryDeleting(true)
+    setHistoryError('')
+    try {
+      await Management.DeleteScanHistory(examID)
+      window.localStorage.removeItem(`mga-omr-last-sheet-${examID}`)
+      setScanHistory([])
+      setResult(null)
+    } catch (cause) {
+      setHistoryError(cause instanceof Error ? cause.message : 'Riwayat scan gagal dihapus.')
+    } finally {
+      setHistoryDeleting(false)
+    }
+  }
+
   const startScan = async () => {
-    if (!examID || !deviceID || scanning) return
+    if (!examID || !selectedStudentID || !deviceID || scanning) return
     setScanning(true)
     setError('')
     setResult(null)
+    const storageKey = `mga-omr-active-scanner-batch-${examID}`
+    let completed = new Set<number>()
     try {
-      const scan = await Management.ScanSheet({ examId: examID, deviceId: deviceID, resolution, orientation })
-      setResult(scan)
-      window.localStorage.setItem(`mga-omr-last-sheet-${examID}`, String(scan.sheetId))
+      let saved: { batchKey: string; deviceId: string; totalPages: number; sessionId: number } | null = null
+      try { saved = JSON.parse(window.localStorage.getItem(storageKey) || 'null') } catch { saved = null }
+      if (!saved || saved.deviceId !== deviceID || saved.totalPages !== scanBatchCount) {
+        saved = { batchKey: `wia:${examID}:${deviceID}:${Date.now()}`, deviceId: deviceID, totalPages: scanBatchCount, sessionId: 0 }
+      }
+      const batch = await Management.PrepareScannedImageBatch(examID, saved.batchKey, `Scanner WIA · ${deviceID}`, scanBatchCount)
+      await Management.SetScannedImageBatchStudent(batch.sessionId, selectedStudentID)
+      completed = new Set(batch.completedPages ?? [])
+      saved.sessionId = batch.sessionId
+      window.localStorage.setItem(storageKey, JSON.stringify(saved))
+      for (let pageNumber = 1; pageNumber <= scanBatchCount; pageNumber++) {
+        if (completed.has(pageNumber)) continue
+        setScannerProgress(`Memindai lembar ${pageNumber} dari ${scanBatchCount}. Ikuti dialog WIA.`)
+        const scan = await Management.ScanSheet({ examId: examID, sessionId: batch.sessionId, pageNumber, deviceId: deviceID, resolution, orientation, paperSize })
+        setResult(scan)
+        window.localStorage.setItem(`mga-omr-last-sheet-${examID}`, String(scan.sheetId))
+        completed.add(pageNumber)
+        window.localStorage.setItem(storageKey, JSON.stringify({ ...saved, completedPages: [...completed] }))
+        setScannerProgress(`${completed.size} dari ${scanBatchCount} lembar tersimpan.`)
+      }
+      window.localStorage.removeItem(storageKey)
+      setScannerProgress(`${scanBatchCount} lembar dalam sesi scan selesai.`)
       setScanHistory((await Management.ListScannedSheets(examID)) ?? [])
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Pemindaian gagal. Periksa scanner dan driver WIA.')
+      if (completed.size > 0) setScannerProgress(`${completed.size} dari ${scanBatchCount} lembar tersimpan. Mulai scan lagi untuk melanjutkan sesi.`)
     } finally {
       setScanning(false)
     }
@@ -381,10 +536,11 @@ function ScanPage() {
     setUploadProgressPercent(null)
     setUploadError('')
     setUploadNotice('')
-    setUploadImportedPages(0)
+    setUploadCompletedPages([])
     setUploadPreview('')
     setUploadPDF(null)
     setUploadFile(null)
+    let preparedPageCount = 1
     if (file.size > 100 * 1024 * 1024) { setUploadStatus('File tidak dapat diproses.'); setUploadError('Ukuran file maksimal 100 MB.'); return }
     const extension = file.name.toLowerCase().split('.').pop()
     const isPDF = file.type === 'application/pdf' || extension === 'pdf'
@@ -409,8 +565,9 @@ function ScanPage() {
           }, 60_000)
           loadingTask.promise.then((document) => { window.clearTimeout(timeout); window.clearTimeout(slowStatusTimer); resolve(document) }, (cause) => { window.clearTimeout(timeout); window.clearTimeout(slowStatusTimer); reject(cause) })
         })
-        if (pdf.numPages > 100) { setUploadStatus('PDF melebihi batas halaman.'); setUploadError('PDF dibatasi maksimal 100 halaman per unggahan.'); return }
-        setUploadStatus(`Merender halaman 1 dari ${pdf.numPages} untuk preview...`)
+        if (pdf.numPages > 30) { setUploadStatus('PDF melebihi batas halaman.'); setUploadError('Satu antrean PDF dibatasi maksimal 30 halaman. Pisahkan dokumen menjadi beberapa file.'); return }
+        preparedPageCount = pdf.numPages
+        setUploadStatus(`Merender halaman 1 dari ${pdf.numPages} pada 600 DPI untuk preview...`)
         setUploadProgressPercent(null)
         const preview = await renderPDFPage(pdf, 1)
         setUploadPDF(pdf)
@@ -429,8 +586,13 @@ function ScanPage() {
         setUploadError('Pilih file PNG, JPG, JPEG, atau PDF.')
         return
       }
+      if (examID > 0) {
+        setUploadStatus('Memeriksa progres antrean yang tersimpan...')
+        const batch = await Management.GetScannedImageBatch(examID, `${examID}:${file.name}:${file.size}:${file.lastModified}`, preparedPageCount)
+        setUploadCompletedPages(batch.completedPages ?? [])
+      }
       setUploadFile(file)
-      setUploadStatus(`Preview siap ? ${file.name}`)
+      setUploadStatus(`Preview siap · ${file.name}`)
       setUploadProgressPercent(100)
     } catch (cause) {
       setUploadStatus('Gagal membuka file.')
@@ -441,29 +603,34 @@ function ScanPage() {
   }
 
   const importUpload = async () => {
-    if (!uploadFile || !examID || !template || uploadBusy) return
+    if (!uploadFile || !examID || !selectedStudentID || !template || uploadBusy) return
     setUploadBusy(true)
     setUploadError('')
     setUploadProgressPercent(null)
     setUploadNotice('')
     const pageCount = uploadPDF?.numPages ?? 1
-    const firstPage = uploadImportedPages + 1
-    let importedThisRun = 0
+    let completed = new Set(uploadCompletedPages)
     try {
-      for (let pageNumber = firstPage; pageNumber <= pageCount; pageNumber++) {
+      const batchKey = `${examID}:${uploadFile.name}:${uploadFile.size}:${uploadFile.lastModified}`
+      const batch = await Management.PrepareScannedImageBatch(examID, batchKey, uploadFile.name, pageCount)
+      await Management.SetScannedImageBatchStudent(batch.sessionId, selectedStudentID)
+      completed = new Set(batch.completedPages ?? [])
+      setUploadCompletedPages([...completed])
+      for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+        if (completed.has(pageNumber)) continue
         setUploadProgress(`Memproses halaman ${pageNumber} dari ${pageCount}...`)
-        if (uploadPDF && pageNumber > 1) { setUploadStatus(`Merender halaman ${pageNumber} dari ${pageCount}...`); setUploadProgressPercent(Math.round(((pageNumber - firstPage) / pageCount) * 100)) }
+        if (uploadPDF && pageNumber > 1) { setUploadStatus(`Merender halaman ${pageNumber} dari ${pageCount} pada 600 DPI...`); setUploadProgressPercent(Math.round((completed.size / pageCount) * 100)) }
         const dataUrl = uploadPDF ? (pageNumber === 1 ? uploadPreview : await renderPDFPage(uploadPDF, pageNumber)) : uploadPreview
         const dataBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
         setUploadStatus(`Menganalisis dan menyimpan halaman ${pageNumber} dari ${pageCount}...`)
         const fileExtension = uploadFile.name.toLowerCase().split('.').pop()
         const mimeType = uploadPDF ? 'image/jpeg' : uploadFile.type || (fileExtension === 'png' ? 'image/png' : 'image/jpeg')
-        const scan = await Management.ImportScannedImage({ examId: examID, fileName: uploadFile.name, mimeType, pageNumber, pageCount, dataBase64 })
+        const scan = await Management.ImportScannedImage({ examId: examID, sessionId: batch.sessionId, fileName: uploadFile.name, mimeType, pageNumber, pageCount, dataBase64, paperSize, orientation })
         setResult(scan)
         window.localStorage.setItem(`mga-omr-last-sheet-${examID}`, String(scan.sheetId))
-        importedThisRun++
-        setUploadImportedPages(pageNumber)
-        setUploadProgressPercent(Math.round((pageNumber / pageCount) * 100))
+        completed.add(pageNumber)
+        setUploadCompletedPages([...completed])
+        setUploadProgressPercent(Math.round((completed.size / pageCount) * 100))
       }
       setUploadStatus('Impor selesai.')
       setScanHistory((await Management.ListScannedSheets(examID)) ?? [])
@@ -471,7 +638,7 @@ function ScanPage() {
     } catch (cause) {
       setUploadStatus('Impor gagal pada tahap pemrosesan.')
       setUploadError(cause instanceof Error ? cause.message : 'Unggahan gagal diproses.')
-      if (uploadImportedPages + importedThisRun > 0) setUploadNotice(`${uploadImportedPages + importedThisRun} halaman sudah tersimpan. Tekan tombol impor lagi untuk melanjutkan tanpa mengulang halaman yang selesai.`)
+      if (completed.size > 0) setUploadNotice(`${completed.size} dari ${pageCount} halaman sudah tersimpan. Pilih kembali file yang sama untuk melanjutkan dari halaman yang belum selesai.`)
     } finally {
       setUploadBusy(false)
       setUploadProgress('')
@@ -488,7 +655,10 @@ function ScanPage() {
         <div className="border-b border-[#71817b] px-5 py-4"><p className="font-mono text-[10px] tracking-[0.14em] text-[#b4ebc5]">PENGATURAN PENGAMBILAN</p><h3 className="mt-1 text-base font-medium text-[#edf3ef]">Sumber dan kualitas scan</h3></div>
         <div className="space-y-4 p-5">
           <label className="block text-xs font-medium text-[#dce5e0]">Ujian<select className={`${inputClass} mt-1.5`} value={examID} onChange={(event) => { const selected = Number(event.target.value); setExamID(selected); window.localStorage.setItem('mga-omr-scan-exam-id', String(selected)) }} disabled={loading || exams.length === 0}><option value={0}>{loading ? 'Memuat ujian...' : exams.length ? 'Pilih ujian' : 'Belum ada ujian'}</option>{exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.name} · {exam.subject} · {exam.className || 'Semua kelas'}</option>)}</select></label>
+          <label className="block text-xs font-medium text-[#dce5e0]">Siswa yang jawabannya akan dipindai atau diunggah<select className={`${inputClass} mt-1.5`} value={selectedStudentID} onChange={(event) => { const selected = Number(event.target.value); setSelectedStudentID(selected); window.localStorage.setItem('mga-omr-scan-student-id', String(selected)) }} disabled={loading || scanning || uploadBusy || students.length === 0}><option value={0}>{loading ? 'Memuat daftar siswa...' : students.length ? 'Pilih siswa sebelum scan/upload' : 'Belum ada data siswa'}</option>{students.map((student) => <option key={student.id} value={student.id}>{student.fullName}{student.nisn ? ` · NISN ${student.nisn}` : ''}{student.participantNumber ? ` · Peserta ${student.participantNumber}` : ''}</option>)}</select><span className="mt-1.5 block text-[11px] leading-5 text-[#bac7c2]">Semua halaman dalam satu antrean akan ditautkan ke siswa ini. Pilihan tersimpan untuk melanjutkan antrean.</span></label>
+          {!loading && students.length === 0 && <p className="border-l-2 border-[#e5bd80] bg-[#24231f] px-3 py-2.5 text-xs leading-5 text-[#f1ddb9]" role="status">Tambahkan data siswa terlebih dahulu sebelum memindai atau mengunggah jawaban.</p>}
           {examID > 0 && (template ? <div className="border border-[#71817b] bg-[#101719] px-3 py-3" role="status"><p className="text-xs font-medium text-[#e1eae5]">Template lembar</p><p className="mt-1 text-sm text-[#c6efd1]">{template.name} · {template.version} · {template.page.paperSize} {template.page.orientation}</p><p className="mt-1 text-[11px] text-[#bac7c2]">{template.page.width} × {template.page.height} pt · status {template.status}</p></div> : <p className="border-l-2 border-[#e5bd80] bg-[#24231f] px-3 py-2.5 text-xs leading-5 text-[#f1ddb9]" role="status">Ujian ini belum memiliki definisi template yang tersedia. Pilih template pada data ujian sebelum memindai.</p>)}
+          <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium text-[#dce5e0]">Ukuran kertas scan<select className={`${inputClass} mt-1.5`} value={paperSize} onChange={(event) => setPaperSize(event.target.value)}><option value="auto">Otomatis (deteksi dari gambar)</option><option value="A5">A5</option><option value="A4">A4</option><option value="A3">A3</option><option value="F4">F4</option><option value="Letter">Letter</option><option value="Legal">Legal</option></select></label><label className="block text-xs font-medium text-[#dce5e0]">Orientasi template<select className={`${inputClass} mt-1.5`} value={orientation} onChange={(event) => setOrientation(event.target.value as 'auto' | 'portrait' | 'landscape')}><option value="auto">Otomatis (ikuti gambar/template)</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label></div>
           <label className="block text-xs font-medium text-[#dce5e0]">Perangkat scanner<select className={`${inputClass} mt-1.5`} value={deviceID} onChange={(event) => setDeviceID(event.target.value)} disabled={loading || scanners.length === 0}><option value="">{loading ? 'Memeriksa perangkat...' : scanners.length ? 'Pilih scanner' : 'Tidak ada scanner WIA'}</option>{scanners.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
           <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Pilih sumber scan">
             <button type="button" aria-pressed={source === 'scanner'} onClick={() => setSource('scanner')} className={`min-h-14 border px-4 py-3 text-left text-sm font-medium ${source === 'scanner' ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#dce5e0]'}`}><span className="block">Gunakan mesin scanner</span><span className="mt-1 block text-xs font-normal text-[#bac7c2]">Pindai langsung melalui WIA</span></button>
@@ -497,18 +667,20 @@ function ScanPage() {
           {source === 'scanner' && <>
           <label className="block text-xs font-medium text-[#dce5e0]">Perangkat scanner<select className={`${inputClass} mt-1.5`} value={deviceID} onChange={(event) => setDeviceID(event.target.value)} disabled={loading || scanners.length === 0}><option value="">{loading ? 'Memeriksa perangkat...' : scanners.length ? 'Pilih scanner' : 'Tidak ada scanner WIA'}</option>{scanners.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
           {scanners.length === 0 && !loading && !error && <p className="border-l-2 border-[#e5bd80] bg-[#24231f] px-3 py-2.5 text-xs leading-5 text-[#f1ddb9]" role="status">Windows Image Acquisition aktif, tetapi tidak ada scanner WIA yang terdaftar. Sambungkan perangkat dan pasang driver WIA, lalu muat ulang daftar.</p>}
-          <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium text-[#dce5e0]">Resolusi<select className={`${inputClass} mt-1.5`} value={resolution} onChange={(event) => setResolution(Number(event.target.value))}><option value={300}>300 DPI · disarankan</option><option value={600}>600 DPI</option></select></label><div className="text-xs font-medium text-[#dce5e0]">Orientasi template<div className={`${inputClass} mt-1.5 min-h-11 flex items-center`} aria-live="polite">{template ? `${template.page.paperSize} · ${template.page.orientation === 'portrait' ? 'Portrait' : 'Landscape'}` : 'Pilih ujian bertemplate'}</div></div></div>
+          <label className="block text-xs font-medium text-[#dce5e0]">Resolusi<select className={`${inputClass} mt-1.5`} value={resolution} onChange={(event) => setResolution(Number(event.target.value))}><option value={300}>300 DPI · disarankan</option><option value={600}>600 DPI</option></select></label>
+          <label className="block text-xs font-medium text-[#dce5e0]">Jumlah lembar dalam satu sesi (1–30)<input className={`${inputClass} mt-1.5 max-w-40`} type="number" min="1" max="30" value={scanBatchCount} disabled={scanning} onChange={(event) => setScanBatchCount(Math.max(1, Math.min(30, Number(event.target.value) || 1)))} /></label>
           <div className="flex items-center justify-between gap-3 border border-[#71817b] bg-[#101719] px-3 py-3"><div><p className="text-xs font-medium text-[#e1eae5]">Mode gambar</p><p className="mt-1 text-[11px] text-[#bac7c2]">Grayscale · PNG</p></div><span className="font-mono text-[10px] text-[#c6efd1]">WIA</span></div>
-          <div className="flex flex-wrap gap-2 pt-1"><button className={primaryButton} onClick={() => void startScan()} disabled={loading || scanning || !examID || !deviceID || !template}>{scanning ? 'Memindai...' : 'Mulai scan'}</button><button className={secondaryButton} onClick={() => void refresh()} disabled={loading || refreshing || scanning}>{refreshing ? 'Memuat...' : 'Muat ulang perangkat'}</button></div>
-          <p className="text-xs leading-5 text-[#bac7c2]">Jendela transfer WIA menyediakan progres dan opsi batal dari driver scanner. Setiap lembar disimpan ke folder sesi lokal dan dicatat pada database.</p>
+          <div className="flex flex-wrap gap-2 pt-1"><button className={primaryButton} onClick={() => void startScan()} disabled={loading || scanning || !examID || !selectedStudentID || !deviceID || !template}>{scanning ? scannerProgress || 'Memindai…' : scanBatchCount > 1 ? 'Mulai / lanjutkan sesi scan' : 'Mulai scan'}</button><button className={secondaryButton} onClick={() => void refresh()} disabled={loading || refreshing || scanning}>{refreshing ? 'Memuat…' : 'Muat ulang perangkat'}</button></div>
+          {scannerProgress && <p className="text-xs leading-5 text-[#c6efd1]" role="status">{scannerProgress}</p>}
+          <p className="text-xs leading-5 text-[#bac7c2]">Setiap halaman dipindai dan disimpan berurutan ke satu sesi. Jika proses terhenti, buka lagi sesi dengan jumlah lembar dan scanner yang sama untuk melanjutkan halaman yang belum tersimpan.</p>
           </>}
           {source === 'upload' && <div className="border-t border-[#71817b] pt-4">
             <p className="font-mono text-[10px] tracking-[0.14em] text-[#b4ebc5]">UNGGAH HASIL SCAN</p>
-            <p className="mt-2 text-xs leading-5 text-[#bac7c2]">Impor gambar PNG/JPG atau semua halaman PDF. PDF dirender lokal pada 300 DPI; tiap halaman disimpan sebagai JPEG dalam sesi sendiri. Berkas PDF sumber tidak disimpan.</p>
+            <p className="mt-2 text-xs leading-5 text-[#bac7c2]">Impor gambar PNG/JPG atau PDF hingga 30 halaman. PDF dirender lokal hingga 600 DPI (maksimal 48 megapiksel per halaman), lalu dipotong mengikuti area PG single, PG campuran, dan Kompleks pada template. Gambar raster memakai resolusi aslinya.</p>
             {!template && <p className="mt-3 border-l-2 border-[#e5bd80] bg-[#24231f] px-3 py-2.5 text-xs leading-5 text-[#f1ddb9]" role="status">Pilih ujian dengan template terlebih dahulu. Kamu tetap bisa memilih file dan melihat preview, lalu impor setelah template tersedia.</p>}
-            <label className="mt-3 block text-xs font-medium text-[#dce5e0]">File scan<input ref={uploadInput} className={`${inputClass} mt-1.5`} type="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" onChange={(event) => void selectUpload(event)} disabled={uploadBusy || uploadReading} /></label>
+            <label className="mt-3 block text-xs font-medium text-[#dce5e0]">File scan<input ref={uploadInput} className={`${inputClass} mt-1.5`} type="file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" onChange={(event) => void selectUpload(event)} disabled={uploadBusy || uploadReading || !selectedStudentID} /></label>
             {(uploadReading || uploadBusy || uploadStatus) && <div className="mt-3 border border-[#71817b] bg-[#101719] p-3" aria-live="polite"><p className="break-all text-xs font-medium text-[#e1eae5]">{uploadCandidateName}</p><p className="mt-1 text-xs text-[#c6efd1]">{uploadStatus || uploadProgress}</p>{(uploadReading || uploadBusy) && <div className="mt-2 h-2 overflow-hidden bg-[#263331]" role="progressbar" aria-label={uploadStatus || uploadProgress} aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgressPercent ?? undefined} aria-valuetext={uploadProgressPercent === null ? 'Sedang diproses' : `${uploadProgressPercent}%`}><div className={`h-full bg-[#b4ebc5] transition-[width] duration-300 ${uploadProgressPercent === null ? 'w-1/3 animate-pulse' : ''}`} style={uploadProgressPercent === null ? undefined : { width: `${uploadProgressPercent}%` }} /></div>}</div>}
-            {uploadFile && uploadPreview && <div className="mt-3 border border-[#71817b] bg-[#101719] p-3"><p className="break-all text-xs font-medium text-[#e1eae5]">{uploadFile.name}{uploadPDF ? ` · ${uploadPDF.numPages} halaman PDF` : ''}</p><img src={uploadPreview} alt="Preview halaman pertama file scan yang dipilih" className="mx-auto mt-3 max-h-52 max-w-full object-contain" /><button className={`${primaryButton} mt-3 w-full`} onClick={() => void importUpload()} disabled={uploadBusy || !examID || !template || uploadImportedPages >= (uploadPDF?.numPages ?? 1)}>{uploadBusy ? uploadProgress : uploadImportedPages >= (uploadPDF?.numPages ?? 1) ? 'Semua halaman sudah diimpor' : uploadPDF ? `Impor halaman ${uploadImportedPages + 1}–${uploadPDF.numPages}` : 'Impor lembar ini'}</button></div>}
+            {uploadFile && uploadPreview && <div className="mt-3 border border-[#71817b] bg-[#101719] p-3"><p className="break-all text-xs font-medium text-[#e1eae5]">{uploadFile.name}{uploadPDF ? ` · ${uploadPDF.numPages} halaman PDF` : ''}</p><p className="mt-1 text-xs text-[#c6efd1]">Untuk siswa: {students.find((student) => student.id === selectedStudentID)?.fullName || 'Belum dipilih'}</p><img src={uploadPreview} alt="Preview halaman pertama file scan yang dipilih" className="mx-auto mt-3 max-h-52 max-w-full object-contain" /><div className="mt-4 border-t border-[#34413d] pt-3"><p className="text-xs font-medium text-[#e1eae5]">Potongan area jawaban · {uploadPDF ? 'PDF dirender hingga 600 DPI' : 'resolusi asli gambar'}</p><p className="mt-1 text-[11px] leading-5 text-[#bdc9c4]">Potongan dihitung dari batas area jawaban di template, dengan margin agar baris soal dan tanda tetap terlihat.</p>{sectionPreviewLoading && <p className="mt-2 text-xs text-[#c6efd1]" role="status">Membuat tiga potongan gambar…</p>}{sectionPreviewError && <p className="mt-2 text-xs text-[#ffe0d0]" role="alert">{sectionPreviewError}</p>}<div className="mt-3 space-y-3">{uploadSectionImages.map((section) => <figure key={section.section} className="border border-[#34413d] bg-[#151e20] p-2"><figcaption className="mb-2 flex items-center justify-between gap-2 text-xs font-medium text-[#dce5e0]"><span>{section.section} · {section.label}</span><span className="font-mono text-[10px] text-[#bdc9c4]">ZOOM</span></figcaption><img src={section.dataUrl} alt={`Potongan jawaban ${section.label}`} className="mx-auto max-h-[32vh] w-full object-contain" /></figure>)}</div></div><p className="mt-3 text-xs text-[#bdc9c4]" role="status">Progres tersimpan: {uploadCompletedPages.length} dari {uploadPDF?.numPages ?? 1} halaman.</p><button className={`${primaryButton} mt-3 w-full`} onClick={() => void importUpload()} disabled={uploadBusy || !examID || !selectedStudentID || !template || uploadCompletedPages.length >= (uploadPDF?.numPages ?? 1)}>{uploadBusy ? uploadProgress : uploadCompletedPages.length >= (uploadPDF?.numPages ?? 1) ? 'Semua halaman sudah diimpor' : uploadCompletedPages.length ? 'Lanjutkan antrean scan' : uploadPDF ? `Impor ${uploadPDF.numPages} halaman` : 'Impor lembar ini'}</button></div>}
             {uploadError && <p className="mt-3 border border-[#c68d72] bg-[#2a211e] px-3 py-2 text-xs leading-5 text-[#ffe0d0]" role="alert">{uploadError}</p>}
             {uploadNotice && <p className="mt-3 border border-[#71817b] bg-[#1b2727] px-3 py-2 text-xs leading-5 text-[#c6efd1]" role="status">{uploadNotice}</p>}
           </div>}
@@ -517,6 +689,9 @@ function ScanPage() {
       <div className="border border-[#71817b] bg-[#151e20]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#71817b] px-5 py-4"><div><p className="font-mono text-[10px] tracking-[0.14em] text-[#b4ebc5]">HASIL PENGAMBILAN</p><h3 className="mt-1 text-base font-medium text-[#edf3ef]">Preview lembar</h3></div><span className="border border-[#71817b] px-2 py-1 font-mono text-[10px] text-[#d4dfda]">{result ? 'TERSIMPAN' : scanning ? 'MEMINDAI' : 'MENUNGGU SCAN'}</span></div>
         {result ? <div className="p-4 sm:p-5">
+          <p className="mb-3 border border-[#71817b] bg-[#101719] px-3 py-2 text-xs text-[#c6efd1]" role="status">Ukuran terdeteksi: {result.paperSize || template?.page.paperSize || 'Template'} · {result.pageOrientation || template?.page.orientation || 'orientasi template'}</p>
+          <p className="mb-4 border border-[#71817b] bg-[#101719] px-3 py-2 text-xs text-[#c6efd1]" role="status">Siswa yang dipilih sebelum scan: {result.studentName || 'Belum ditautkan'}</p>
+          {result.duplicateOfSheetId > 0 && <p className="mb-3 border border-[#e5bd80] bg-[#24231f] px-3 py-2 text-xs leading-5 text-[#f1ddb9]" role="status">Perhatian: isi gambar identik dengan lembar #{result.duplicateOfSheetId}. Periksa apakah scan ini memang duplikat sebelum menilainya.</p>}
           <div className="grid gap-4 lg:grid-cols-2">
             <figure><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Scan asli · file sumber</figcaption><div className="grid min-h-[280px] place-items-center border border-[#71817b] bg-[#101719] p-3"><img src={result.preview} alt="Scan asli lembar jawaban" className="max-h-[60vh] max-w-full object-contain" /></div></figure>
             <figure><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Threshold Otsu · nilai {result.threshold}</figcaption><div className="grid min-h-[280px] place-items-center border border-[#71817b] bg-[#101719] p-3"><img src={result.processedPreview} alt="Hasil threshold hitam putih untuk pemeriksaan awal" className="max-h-[60vh] max-w-full object-contain" /></div></figure>
@@ -527,23 +702,247 @@ function ScanPage() {
           {qualityNotes.length > 0 && <div className="mt-3 border-l-2 border-[#e5bd80] bg-[#24231f] px-3 py-2.5 text-xs leading-5 text-[#f1ddb9]" role="status"><p className="font-medium">Periksa kualitas scan</p><ul className="mt-1 list-inside list-disc">{qualityNotes.map((note, index) => <li key={`${index}-${note}`}>{note}</li>)}</ul></div>}
           {qualityNotes.length === 0 && <p className="mt-3 text-xs leading-5 text-[#bac7c2]" role="status">Tidak ada peringatan kualitas otomatis; tetap cocokkan overlay dengan kertas fisik.</p>}
           <OMRReadings answers={(result.answers ?? []).map((answer) => ({ ...answer, selectedAnswers: answer.selectedAnswers ?? [], options: answer.options ?? [] }))} />
+          <ManualImageReader result={result} template={template} onSaved={(updated) => { setResult((current) => current ? { ...updated, preview: current.preview, grayscalePreview: current.grayscalePreview, processedPreview: current.processedPreview, overlayPreview: current.overlayPreview } : updated); void Management.ListScannedSheets(examID).then((rows) => setScanHistory(rows ?? [])) }} />
           <GradingSummary grading={result.grading} notice={result.gradingNotice} busy={gradingBusy} onCalculate={() => void calculateGrade()} />
           <dl className="mt-4 grid gap-3 text-xs sm:grid-cols-2"><div><dt className="text-[#aebcb6]">Sesi / lembar</dt><dd className="mt-1 font-mono text-[#e1eae5]">{result.sessionId} / {result.sheetId}</dd></div><div><dt className="text-[#aebcb6]">Hash SHA-256 file sumber</dt><dd className="mt-1 break-all font-mono text-[#e1eae5]">{result.sha256}</dd></div><div className="sm:col-span-2"><dt className="text-[#aebcb6]">Lokasi file</dt><dd className="mt-1 break-all font-mono text-[#e1eae5]">{result.path}</dd></div></dl>
         </div> : <div className="grid min-h-[360px] place-items-center p-6 text-center"><div className="max-w-sm"><p className="font-mono text-[10px] tracking-[0.14em] text-[#b4ebc5]">{scanning ? 'TRANSFER WIA BERJALAN' : 'BELUM ADA HASIL'}</p><p className="mt-3 text-sm leading-6 text-[#cbd6d1]">{scanning ? 'Ikuti dialog transfer scanner. Batalkan dari dialog tersebut jika ingin menghentikan pemindaian.' : 'Hasil scan akan tampil di sini setelah satu lembar berhasil dipindai.'}</p></div></div>}
       </div>
     </div>
     <section className="mt-5 border border-[#71817b] bg-[#151e20]" aria-labelledby="scan-history-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#71817b] px-5 py-4"><div><p className="font-mono text-[10px] tracking-[0.14em] text-[#b4ebc5]">TERSIMPAN DI PERANGKAT</p><h3 id="scan-history-heading" className="mt-1 text-sm font-medium text-[#edf3ef]">Riwayat scan</h3></div><span className="font-mono text-[10px] text-[#bdc9c4]">{scanHistory.length} LEMBAR</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#71817b] px-5 py-4"><div><p className="font-mono text-[10px] tracking-[0.14em] text-[#b4ebc5]">TERSIMPAN DI PERANGKAT</p><h3 id="scan-history-heading" className="mt-1 text-sm font-medium text-[#edf3ef]">Riwayat scan</h3><p className="mt-1 text-xs text-[#bdc9c4]">File gambar dan hasil scan memakai ruang penyimpanan lokal.</p></div><div className="flex items-center gap-3"><span className="font-mono text-[10px] text-[#bdc9c4]">{scanHistory.length} LEMBAR</span><button type="button" className={secondaryButton} onClick={() => void deleteScanHistory()} disabled={historyDeleting || historyLoading || scanning || uploadBusy || scanHistory.length === 0}>{historyDeleting ? 'Menghapus…' : 'Hapus semua riwayat'}</button></div></div>
       {historyError && <p className="border-b border-[#71817b] bg-[#2a211e] px-5 py-3 text-xs text-[#ffe0d0]" role="alert">{historyError}</p>}
       {historyLoading && <p className="px-5 py-4 text-xs text-[#c6efd1]" role="status">Memuat hasil scan tersimpan...</p>}
       {!historyLoading && scanHistory.length === 0 && <p className="px-5 py-4 text-xs leading-5 text-[#bdc9c4]">Belum ada hasil scan untuk ujian ini.</p>}
-      {scanHistory.length > 0 && <ul className="divide-y divide-[#34413d]">{scanHistory.map((item) => <li key={item.sheetId}><button type="button" aria-pressed={result?.sheetId === item.sheetId} onClick={() => void showStoredResult(item.sheetId)} className={`flex min-h-14 w-full flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-[#1b2727] ${result?.sheetId === item.sheetId ? 'bg-[#1d3028]' : ''}`}><span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-[#e1eae5]">Lembar {item.sheetId} ? {item.source || 'Scan tersimpan'}</span><span className="mt-1 block text-[11px] text-[#bdc9c4]">{item.scannedAt} ? {item.answerCount ? `${item.answerCount} jawaban ? ${item.reviewCount} perlu verifikasi` : 'Hasil OMR belum tersedia'}</span></span><span className="font-mono text-[10px] text-[#c6efd1]">{item.status.toUpperCase()}</span></button></li>)}</ul>}
+      {scanHistory.length > 0 && <ul className="divide-y divide-[#34413d]">{scanHistory.map((item) => <li key={item.sheetId}><button type="button" aria-pressed={result?.sheetId === item.sheetId} onClick={() => void showStoredResult(item.sheetId)} className={`flex min-h-14 w-full flex-wrap items-center justify-between gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-[#1b2727] ${result?.sheetId === item.sheetId ? 'bg-[#1d3028]' : ''}`}><span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-[#e1eae5]">Lembar {item.sheetId} · {item.studentName || item.source || 'Scan tersimpan'}{item.duplicateOfSheetId ? ` · Duplikat #${item.duplicateOfSheetId}` : ''}</span><span className="mt-1 block text-[11px] text-[#bdc9c4]">{item.scannedAt} · {item.answerCount ? `${item.answerCount} jawaban · ${item.reviewCount} perlu verifikasi` : 'Hasil OMR belum tersedia'}</span></span><span className="font-mono text-[10px] text-[#c6efd1]">{item.status.toUpperCase()}</span></button></li>)}</ul>}
     </section>
   </section>
 }
 
 
 
+function VerificationPage() {
+  type QueueItem = NonNullable<Awaited<ReturnType<typeof Management.ListVerificationQueue>>>[number]
+  type ScanResult = Awaited<ReturnType<typeof Management.GetScannedSheet>>
+  type Reading = NonNullable<ScanResult['answers']>[number]
+  const [exams, setExams] = useState<Exam[]>([])
+  const [examID, setExamID] = useState(0)
+  const [queue, setQueue] = useState<QueueItem[]>([])
+  const [selectedSheetID, setSelectedSheetID] = useState(0)
+  const [scan, setScan] = useState<ScanResult | null>(null)
+  const [activeKey, setActiveKey] = useState('')
+  const [selectedAnswers, setSelectedAnswers] = useState<string[]>([])
+  const [emptyChoiceSelected, setEmptyChoiceSelected] = useState(false)
+  const [crops, setCrops] = useState<NonNullable<Awaited<ReturnType<typeof Management.GetAnswerCrops>>>>([])
+  const [complexQuestionCrop, setComplexQuestionCrop] = useState('')
+  const [actorName, setActorName] = useState(() => window.localStorage.getItem('mga-omr-verification-actor') ?? '')
+  const [reason, setReason] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const activeAnswers = (scan?.answers ?? []).filter((answer) => answer.readingStatus === 'review')
+  const activeAnswer = activeAnswers.find((answer) => `${answer.sectionCode}/${answer.questionNumber}/${answer.subquestionNumber}` === activeKey) ?? null
+  const activeOptions = activeAnswer?.options ?? []
+  const detectedAnswers = activeAnswer?.selectedAnswers ?? []
+
+  useEffect(() => {
+    let active = true
+    Management.ListExams('').then((rows) => { if (active) setExams(rows ?? []) }).catch((cause: Error) => { if (active) setError(cause.message || 'Daftar ujian gagal dimuat.') }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  const reloadQueue = async (id: number) => {
+    setLoading(true)
+    setError('')
+    try { setQueue((await Management.ListVerificationQueue(id)) ?? []) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Antrean verifikasi gagal dimuat.') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { void reloadQueue(examID) }, [examID])
+
+  const selectReading = (answer: Reading) => {
+    setActiveKey(`${answer.sectionCode}/${answer.questionNumber}/${answer.subquestionNumber}`)
+    const detected = answer.selectedAnswers ?? []
+    setSelectedAnswers(answer.sectionCode === 'B' ? [...detected] : detected.length === 1 ? [...detected] : [])
+    setEmptyChoiceSelected(false)
+    setReason('')
+    setError('')
+  }
+
+  const openSheet = async (item: QueueItem) => {
+    setDetailLoading(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await Management.GetScannedSheet(item.sheetId)
+      setSelectedSheetID(item.sheetId)
+      setScan(result)
+      const first = (result.answers ?? []).find((answer) => answer.readingStatus === 'review')
+      if (first) selectReading(first)
+      else { setActiveKey(''); setSelectedAnswers([]); setEmptyChoiceSelected(false) }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Lembar scan gagal dibuka.') }
+    finally { setDetailLoading(false) }
+  }
+
+  useEffect(() => {
+    if (!scan || !activeAnswer) { setCrops([]); return }
+    let active = true
+    setCrops([])
+    Management.GetAnswerCrops(scan.sheetId, activeAnswer.sectionCode, activeAnswer.questionNumber, activeAnswer.subquestionNumber)
+      .then((rows) => { if (active) setCrops(rows ?? []) })
+      .catch((cause: Error) => { if (active) setError(cause.message || 'Crop area jawaban gagal dimuat.') })
+    return () => { active = false }
+  }, [scan?.sheetId, activeKey])
+
+  useEffect(() => {
+    if (!scan || !activeAnswer || activeAnswer.sectionCode !== 'C') { setComplexQuestionCrop(''); return }
+    let active = true
+    setComplexQuestionCrop('')
+    Management.GetComplexQuestionCrop(scan.sheetId, activeAnswer.questionNumber)
+      .then((crop) => { if (active) setComplexQuestionCrop(crop) })
+      .catch((cause: Error) => { if (active) setError(cause.message || 'Crop utuh soal kompleks gagal dimuat.') })
+    return () => { active = false }
+  }, [scan?.sheetId, activeKey])
+
+  const saveAnswer = async (answers: string[]) => {
+    if (!scan || !activeAnswer || saving) return
+    if (!actorName.trim()) { setError('Isi nama petugas sebelum menyimpan verifikasi.'); return }
+    if (activeAnswer.sectionCode !== 'B' && answers.length > 1) { setError('Pilih satu jawaban saja untuk PG atau pernyataan kompleks.'); return }
+    setSaving(true)
+    setError('')
+    setNotice('')
+    window.localStorage.setItem('mga-omr-verification-actor', actorName.trim())
+    try {
+      const updated = await Management.SaveVerifiedAnswer({
+        sheetId: scan.sheetId,
+        sectionCode: activeAnswer.sectionCode,
+        questionNumber: activeAnswer.questionNumber,
+        subquestionNumber: activeAnswer.subquestionNumber,
+        selectedAnswers: answers,
+        actorName: actorName.trim(),
+        reason: reason.trim(),
+      })
+      setScan((current) => current ? { ...updated, preview: current.preview, grayscalePreview: current.grayscalePreview, processedPreview: current.processedPreview, overlayPreview: current.overlayPreview } : updated)
+      const remaining = (updated.answers ?? []).filter((answer) => answer.readingStatus === 'review')
+      if (remaining.length) selectReading(remaining[0])
+      else { setActiveKey(''); setSelectedAnswers([]) }
+      setNotice(updated.gradingNotice || 'Verifikasi tersimpan dan nilai dihitung ulang.')
+      setQueue((await Management.ListVerificationQueue(examID)) ?? [])
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Verifikasi gagal disimpan.') }
+    finally { setSaving(false) }
+  }
+
+  const toggleChoice = (optionCode: string, checked: boolean) => {
+    if (!activeAnswer) return
+    setEmptyChoiceSelected(false)
+    if (activeAnswer.sectionCode !== 'B') {
+      setSelectedAnswers(checked ? [optionCode] : [])
+      return
+    }
+    setSelectedAnswers((current) => checked ? [...current, optionCode] : current.filter((answer) => answer !== optionCode))
+  }
+
+  return <section className="mx-auto max-w-[1480px] px-4 py-7 md:px-9 md:py-9">
+    <PageHeading kicker="FASE 7 · VERIFIKASI MANUAL" title="Periksa jawaban yang meragukan" description="Bandingkan scan asli, hasil normalisasi, dan crop setiap pilihan. Perubahan tersimpan bersama nama petugas dan jejak sebelum/sesudah." />
+    {error && <p className="mb-4 border border-[#c68d72] bg-[#2a211e] p-3 text-sm text-[#ffe0d0]" role="alert">{error}</p>}
+    {notice && <p className="mb-4 border border-[#71817b] bg-[#192a23] p-3 text-sm text-[#d8f0df]" role="status">{notice}</p>}
+    <div className="mb-5 flex flex-col gap-3 border border-[#71817b] bg-[#151e20] p-4 sm:flex-row sm:items-end"><label className="block min-w-0 flex-1 text-xs font-medium text-[#dce5e0]">Filter ujian<select className={`${inputClass} mt-1.5`} value={examID} onChange={(event) => setExamID(Number(event.target.value))} disabled={loading}><option value={0}>Semua ujian</option>{exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.name} · {exam.subject}</option>)}</select></label><p className="text-xs text-[#bdc9c4]">{queue.length} lembar · {queue.reduce((total, item) => total + item.reviewCount, 0)} jawaban menunggu</p></div>
+    <div className="grid gap-5 xl:grid-cols-[minmax(260px,0.34fr)_minmax(0,1fr)]">
+      <aside className="border border-[#71817b] bg-[#151e20]" aria-label="Antrean lembar yang perlu diverifikasi"><div className="border-b border-[#71817b] px-4 py-3"><h3 className="text-sm font-semibold text-[#e1eae5]">Antrean verifikasi</h3></div>{loading ? <p className="p-4 text-xs text-[#c6efd1]" role="status">Memuat antrean…</p> : queue.length === 0 ? <p className="p-4 text-xs leading-5 text-[#bdc9c4]">Tidak ada jawaban yang menunggu verifikasi.</p> : <ul className="divide-y divide-[#34413d]">{queue.map((item) => <li key={item.sheetId}><button type="button" aria-pressed={selectedSheetID === item.sheetId} onClick={() => void openSheet(item)} className={`min-h-16 w-full px-4 py-3 text-left hover:bg-[#1b2727] ${selectedSheetID === item.sheetId ? 'bg-[#1d3028]' : ''}`}><span className="flex items-center justify-between gap-2"><span className="text-xs font-medium text-[#e1eae5]">Lembar {item.sheetId}</span><span className="font-mono text-[10px] text-[#f1ddb9]">{item.reviewCount} perlu</span></span><span className="mt-1 block truncate text-[11px] text-[#bdc9c4]">{item.examName} · {item.scannedAt}</span></button></li>)}</ul>}</aside>
+      <div className="min-w-0 space-y-5">
+        {detailLoading && <p className="border border-[#71817b] bg-[#151e20] p-4 text-sm text-[#c6efd1]" role="status">Membuka lembar scan…</p>}
+        {!scan && !detailLoading && <div className="grid min-h-60 place-items-center border border-[#71817b] bg-[#151e20] p-6 text-center"><p className="max-w-md text-sm leading-6 text-[#bdc9c4]">Pilih lembar dari antrean untuk membandingkan tanda dan memperbaiki jawaban.</p></div>}
+        {scan && <>
+          <section className="border border-[#71817b] bg-[#151e20]" aria-labelledby="verification-images-heading"><div className="border-b border-[#71817b] px-4 py-3"><h3 id="verification-images-heading" className="text-sm font-semibold text-[#e1eae5]">Lembar {scan.sheetId} · perbandingan gambar</h3><p className="mt-1 text-xs text-[#bdc9c4]">Gambar asli tidak diubah. Normalisasi hanya dipakai untuk membantu pemeriksaan.</p></div><div className="grid gap-4 p-4 lg:grid-cols-3"><figure><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Scan asli</figcaption><div className="grid min-h-52 place-items-center border border-[#71817b] bg-[#101719] p-2"><img src={scan.preview} alt="Scan asli lembar jawaban, tidak diubah" className="max-h-[55vh] max-w-full object-contain" /></div></figure><figure><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Hasil normalisasi grayscale</figcaption><div className="grid min-h-52 place-items-center border border-[#71817b] bg-[#101719] p-2"><img src={scan.grayscalePreview} alt="Hasil normalisasi grayscale untuk pemeriksaan" className="max-h-[55vh] max-w-full object-contain" /></div></figure><figure><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Hasil threshold</figcaption><div className="grid min-h-52 place-items-center border border-[#71817b] bg-[#101719] p-2"><img src={scan.processedPreview} alt="Hasil threshold hitam putih" className="max-h-[55vh] max-w-full object-contain" /></div></figure></div></section>
+          <section className="border border-[#71817b] bg-[#151e20]" aria-labelledby="answer-verification-heading"><div className="border-b border-[#71817b] px-4 py-3"><h3 id="answer-verification-heading" className="text-sm font-semibold text-[#e1eae5]">Jawaban yang perlu diperiksa</h3></div>
+            {activeAnswers.length === 0 ? <p className="p-4 text-sm text-[#c6efd1]" role="status">Semua jawaban pada lembar ini sudah diverifikasi.</p> : <div className="grid gap-0 lg:grid-cols-[minmax(180px,0.36fr)_minmax(0,1fr)]">
+              <nav className="border-b border-[#71817b] lg:border-b-0 lg:border-r" aria-label="Jawaban ambigu pada lembar ini"><ul className="divide-y divide-[#34413d]">{activeAnswers.map((answer) => { const key = `${answer.sectionCode}/${answer.questionNumber}/${answer.subquestionNumber}`; return <li key={key}><button type="button" aria-current={activeKey === key ? 'true' : undefined} onClick={() => selectReading(answer)} className={`min-h-12 w-full px-4 py-3 text-left text-xs hover:bg-[#1b2727] ${activeKey === key ? 'bg-[#1d3028] text-white' : 'text-[#e1eae5]'}`}><span className="font-mono">{answer.sectionCode}-{answer.questionNumber}{answer.subquestionNumber ? `.${answer.subquestionNumber}` : ''}</span><span className="ml-2 text-[11px] text-[#f1ddb9]">{answer.reason || 'Perlu diperiksa'}</span></button></li>})}</ul></nav>
+              {activeAnswer && <div className="min-w-0 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-xs text-[#c6efd1]">{activeAnswer.sectionCode}-{activeAnswer.questionNumber}{activeAnswer.subquestionNumber ? `.${activeAnswer.subquestionNumber}` : ''}</p><p className="mt-1 text-xs leading-5 text-[#f1ddb9]">Alasan sistem: {activeAnswer.reason || 'Tanda tidak meyakinkan.'}</p><p className="mt-1 text-xs text-[#bdc9c4]">Pilihan sistem: {detectedAnswers.map((code) => activeOptions.find((option) => option.optionCode === code)?.optionLabel ?? code).join(', ') || 'Tidak ada pilihan terbaca'} · keyakinan {Math.round(activeAnswer.confidence * 100)}%</p>{activeAnswer.sectionCode !== 'B' && detectedAnswers.length > 1 && <p className="mt-2 text-xs text-[#f1ddb9]" role="status">Sistem mendeteksi beberapa pilihan. Pilih satu jawaban yang benar menurut lembar.</p>}</div><span className="border border-[#c68d72] px-2 py-1 font-mono text-[10px] text-[#f1ddb9]">PERLU VERIFIKASI</span></div>
+                {activeAnswer.sectionCode === 'C' && <figure className="mt-4 border border-[#9eb8aa] bg-[#101719] p-3"><figcaption className="mb-2 text-xs font-semibold text-[#e1eae5]">Soal C-{activeAnswer.questionNumber} · seluruh tabel pernyataan</figcaption>{complexQuestionCrop ? <img src={complexQuestionCrop} alt={`Seluruh tabel jawaban kompleks soal ${activeAnswer.questionNumber}`} className="mx-auto max-h-[420px] max-w-full object-contain" /> : <p className="text-xs text-[#bdc9c4]" role="status">Memuat crop satu soal…</p>}</figure>}
+                <div className="mt-4"><h4 className="text-xs font-semibold text-[#e1eae5]">Crop tiap area pilihan · pernyataan {activeAnswer.sectionCode === 'C' ? activeAnswer.subquestionNumber : ''}</h4>{crops.length === 0 ? <p className="mt-2 text-xs text-[#bdc9c4]" role="status">{activeOptions.length ? 'Memuat crop area…' : 'Pilihan area tidak tersedia.'}</p> : <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">{crops.map((crop) => { const detected = activeOptions.find((option) => option.optionCode === crop.optionCode); return <figure key={crop.optionCode} className={`border p-2 ${detected?.marked ? 'border-[#d8b775] bg-[#2a261d]' : 'border-[#71817b] bg-[#101719]'}`}><figcaption className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[#e1eae5]"><span>{crop.optionLabel || crop.optionCode}</span><span className="text-[10px] text-[#bdc9c4]">{detected?.marked ? 'Terbaca' : 'Kosong'}</span></figcaption><img src={crop.preview} alt={`Crop area pilihan ${crop.optionLabel || crop.optionCode}`} className="mx-auto max-h-24 max-w-full object-contain" /></figure>})}</div>}</div>
+                <fieldset className="mt-5 border-t border-[#34413d] pt-4"><legend className="text-xs font-semibold text-[#e1eae5]">Tetapkan jawaban yang benar menurut lembar</legend><div className="mt-2 flex flex-wrap gap-2">{activeOptions.map((option) => { const checked = selectedAnswers.includes(option.optionCode); const single = activeAnswer.sectionCode !== 'B'; return <label key={option.optionCode} className={`flex min-h-11 cursor-pointer items-center gap-2 border px-3 py-2 text-sm ${checked ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#e1eae5]'}`}><input className={`h-4 w-4 accent-[#b4ebc5] ${single ? 'rounded-full' : ''}`} type={single ? 'radio' : 'checkbox'} name={`verify-${scan.sheetId}-${activeKey}`} value={option.optionCode} checked={checked} onChange={(event) => toggleChoice(option.optionCode, event.target.checked)} /><span>{option.optionLabel || option.optionCode}</span>{option.marked && <span className="text-[10px] text-[#f1ddb9]">terdeteksi</span>}</label>})}{activeAnswer.sectionCode === 'A' && <label className={`flex min-h-11 cursor-pointer items-center gap-2 border px-3 py-2 text-sm ${emptyChoiceSelected ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#e1eae5]'}`}><input className="h-4 w-4 accent-[#b4ebc5]" type="radio" name={`verify-${scan.sheetId}-${activeKey}`} value="blank" checked={emptyChoiceSelected} onChange={() => { setSelectedAnswers([]); setEmptyChoiceSelected(true) }} />Kosong</label>}</div></fieldset>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium text-[#dce5e0]">Nama petugas<input className={`${inputClass} mt-1.5`} value={actorName} maxLength={160} onChange={(event) => setActorName(event.target.value)} autoComplete="name" required /></label><label className="block text-xs font-medium text-[#dce5e0]">Catatan verifikasi <span className="font-normal text-[#bdc9c4]">(opsional)</span><input className={`${inputClass} mt-1.5`} value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder="Contoh: pilihan B terlihat dicoret" /></label></div>
+                <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={primaryButton} onClick={() => void saveAnswer(selectedAnswers)} disabled={saving || (selectedAnswers.length === 0 && !emptyChoiceSelected) || !actorName.trim()}>{saving ? 'Menyimpan…' : 'Simpan jawaban'}</button><button type="button" className={secondaryButton} onClick={() => void saveAnswer([])} disabled={saving || !actorName.trim()}>Tandai kosong</button></div>
+              </div>}
+            </div>}
+          </section>
+        </>}
+      </div>
+    </div>
+  </section>
+}
+
+function ManualImageReader({ result, template, onSaved }: {
+  result: NonNullable<Awaited<ReturnType<typeof Management.GetScannedSheet>>>
+  template: Definition | null
+  onSaved: (result: Awaited<ReturnType<typeof Management.GetScannedSheet>>) => void
+}) {
+  type SectionCode = 'A' | 'B' | 'C'
+  type Selection = { x: number; y: number; width: number; height: number }
+  const [section, setSection] = useState<SectionCode>('A')
+  const [selections, setSelections] = useState<Partial<Record<SectionCode, Selection>>>({})
+  const selection = selections[section] ?? null
+  const [actor, setActor] = useState(() => window.localStorage.getItem('mga-omr-verification-actor') ?? '')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const imageFrame = useRef<HTMLDivElement>(null)
+  const dragStart = useRef<{ x: number; y: number } | null>(null)
+  const sectionNames: Record<SectionCode, string> = { A: 'PG', B: 'PG campuran', C: 'Kompleks' }
+  const sectionAnswers = (result.answers ?? []).filter((answer) => answer.sectionCode === section)
+  const areas = (template?.areas ?? []).filter((area) => area.section === section)
+  const point = (event: PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return { x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) }
+  }
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const start = point(event); dragStart.current = start
+    setSelections((current) => ({ ...current, [section]: { x: start.x, y: start.y, width: 0, height: 0 } }))
+    setError(''); setMessage('')
+  }
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current) return
+    const next = point(event), start = dragStart.current
+    setSelections((current) => ({ ...current, [section]: { x: Math.min(start.x, next.x), y: Math.min(start.y, next.y), width: Math.abs(next.x-start.x), height: Math.abs(next.y-start.y) } }))
+  }
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => { if (dragStart.current) { onPointerMove(event); dragStart.current = null } }
+  const read = async () => {
+    if (!selection || !template || busy) return
+    if (!actor.trim()) { setError('Nama petugas wajib diisi.'); return }
+    if (selection.width < 0.02 || selection.height < 0.01) { setError('Pilih seluruh blok jawaban, bukan satu baris.'); return }
+    setBusy(true); setError(''); setMessage(''); window.localStorage.setItem('mga-omr-verification-actor', actor.trim())
+    try {
+      const updated = await Management.ReadManualSection({ sheetId: result.sheetId, sectionCode: section, regionX: selection.x, regionY: selection.y, regionWidth: selection.width, regionHeight: selection.height, actorName: actor.trim(), reason: reason.trim() })
+      onSaved(updated)
+      const answers = (updated.answers ?? []).filter((answer) => answer.sectionCode === section)
+      const reviewCount = answers.filter((answer) => answer.readingStatus === 'review').length
+      const blankCount = answers.filter((answer) => answer.readingStatus === 'blank').length
+      setMessage(`${sectionNames[section]} dibaca: ${answers.length} respons, ${reviewCount} perlu verifikasi, ${blankCount} kosong.${updated.gradingNotice ? ` ${updated.gradingNotice}` : ''}`)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Pembacaan blok gagal.') }
+    finally { setBusy(false) }
+  }
+  return <section className="mt-5 border border-[#71817b] bg-[#101719]" aria-labelledby="manual-image-reading-heading">
+    <div className="border-b border-[#71817b] px-4 py-3"><p className="font-mono text-[10px] tracking-[0.12em] text-[#b4ebc5]">PEMBACAAN MANUAL DARI GAMBAR</p><h4 id="manual-image-reading-heading" className="mt-1 text-sm font-semibold text-[#e1eae5]">Pilih satu blok jawaban</h4><p className="mt-1 text-xs leading-5 text-[#bdc9c4]">Pilih jenis, lalu tarik kotak mengelilingi seluruh tabel jawaban pada scan. Baca tiap blok secara bergantian; tata letak opsi dan nomor mengikuti template.</p></div>
+    <div className="grid gap-4 p-4 lg:grid-cols-[minmax(220px,0.34fr)_minmax(0,1fr)]">
+      <div className="space-y-3">
+        <label className="block text-xs font-medium text-[#dce5e0]">Jenis jawaban<select className={`${inputClass} mt-1.5`} value={section} onChange={(event) => { setSection(event.target.value as SectionCode); setError(''); setMessage('') }}><option value="A">PG</option><option value="B">PG campuran</option><option value="C">Kompleks</option></select></label>
+        <p className="border-l-2 border-[#d8b775] bg-[#24231f] px-3 py-2 text-xs leading-5 text-[#f1ddb9]">{areas.length ? `${areas.length} area opsi template akan dipetakan ke blok ${sectionNames[section]}. Pastikan seluruh baris jawaban masuk dalam seleksi.` : 'Bagian ini belum memiliki area pada template.'}</p>
+        <label className="block text-xs font-medium text-[#dce5e0]">Nama petugas<input className={`${inputClass} mt-1.5`} value={actor} maxLength={160} onChange={(event) => setActor(event.target.value)} autoComplete="name" /></label>
+        <label className="block text-xs font-medium text-[#dce5e0]">Catatan <span className="font-normal text-[#bdc9c4]">(opsional)</span><input className={`${inputClass} mt-1.5`} value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder="Contoh: blok dipilih manual" /></label>
+        <button type="button" className={primaryButton} onClick={() => void read()} disabled={busy || !actor.trim() || !selection || !areas.length}>{busy ? 'Membaca blok?' : `Baca blok ${sectionNames[section]}`}</button>
+        {error && <p className="text-xs leading-5 text-[#ffe0d0]" role="alert">{error}</p>}{message && <p className="text-xs leading-5 text-[#c6efd1]" role="status">{message}</p>}
+      </div>
+      <div className="min-w-0 space-y-3">
+        <div><p className="mb-2 text-xs font-medium text-[#dce5e0]">Gambar scan ? tarik untuk menyeleksi seluruh blok {sectionNames[section]}</p><div className="grid min-h-64 place-items-center overflow-auto border border-[#71817b] bg-[#151e20] p-2"><div ref={imageFrame} className="relative inline-block max-w-full touch-none select-none cursor-crosshair" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}><img src={result.preview} alt="Pilih seluruh blok jawaban pada gambar scan" draggable={false} className="pointer-events-none block max-h-[65vh] max-w-full object-contain" />{selection && <div className="pointer-events-none absolute border-2 border-[#f1c96b] bg-[#f1c96b]/20" style={{ left: `${selection.x*100}%`, top: `${selection.y*100}%`, width: `${selection.width*100}%`, height: `${selection.height*100}%` }} />}</div></div><div className="mt-2 flex gap-2"><button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5 !text-xs`} onClick={() => setSelections((current) => ({ ...current, [section]: undefined }))} disabled={!selection}>Hapus seleksi {sectionNames[section]}</button><span className="self-center text-[11px] text-[#bdc9c4]">File scan asli tetap utuh. Seleksi blok lain tersimpan saat jenis diganti.</span></div></div>
+        <div className="border border-[#34413d]"><h5 className="border-b border-[#34413d] px-3 py-2 text-xs font-semibold text-[#e1eae5]">Respons bagian {sectionNames[section]} saat ini</h5><div className="max-h-48 overflow-auto"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-[#182123] text-[#bdc9c4]"><tr><th className="px-3 py-2">Nomor</th><th className="px-3 py-2">Terbaca</th><th className="px-3 py-2">Status</th></tr></thead><tbody>{sectionAnswers.map((answer) => <tr key={`${answer.questionNumber}-${answer.subquestionNumber}`} className="border-t border-[#34413d]"><td className="px-3 py-2">{answer.questionNumber}{answer.subquestionNumber ? `.${answer.subquestionNumber}` : ''}</td><td className="px-3 py-2">{answer.selectedAnswers?.join(', ') || '?'}</td><td className="px-3 py-2">{answer.readingStatus === 'review' ? 'Perlu verifikasi' : answer.readingStatus === 'blank' ? 'Kosong' : 'Terbaca'}</td></tr>)}</tbody></table>{sectionAnswers.length === 0 && <p className="px-3 py-3 text-xs text-[#bdc9c4]">Belum ada hasil tersimpan untuk bagian ini.</p>}</div></div>
+      </div>
+    </div>
+  </section>
+}
 function GradingSummary({ grading, notice, busy, onCalculate }: { grading: NonNullable<Awaited<ReturnType<typeof Management.GradeScannedSheet>>> | null; notice: string; busy: boolean; onCalculate: () => void }) {
   const canFinalize = grading?.finalized && grading.totalScore !== null && grading.totalScore !== undefined
   return <section className="mt-5 border border-[#71817b] bg-[#101719]" aria-labelledby="grading-summary-heading">
@@ -553,19 +952,36 @@ function GradingSummary({ grading, notice, busy, onCalculate }: { grading: NonNu
 }
 
 function ResultsPage({ openPage }: { openPage: (page: Page) => void }) {
+  type AnswerDetail = NonNullable<Awaited<ReturnType<typeof Management.GetStudentAnswerDetails>>>[number]
   const [exams, setExams] = useState<Exam[]>([])
+  const [students, setStudents] = useState<Student[]>([])
   const [examID, setExamID] = useState(0)
   const [rows, setRows] = useState<NonNullable<Awaited<ReturnType<typeof Management.ListGradingResults>>>>([])
   const [loading, setLoading] = useState(true)
+  const [downloading, setDownloading] = useState(false)
   const [busySheet, setBusySheet] = useState(0)
   const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [detailSheetID, setDetailSheetID] = useState(0)
+  const [detailsBySheet, setDetailsBySheet] = useState<Record<number, AnswerDetail[]>>({})
+  const [detailLoadingID, setDetailLoadingID] = useState(0)
+  const [detailError, setDetailError] = useState('')
+  const [editingAnswer, setEditingAnswer] = useState<{ sheetID: number; answer: AnswerDetail } | null>(null)
+  const [manualSelections, setManualSelections] = useState<string[]>([])
+  const [manualActor, setManualActor] = useState('')
+  const [manualReason, setManualReason] = useState('')
+  const [savingManualAnswer, setSavingManualAnswer] = useState(false)
+  const [editingStudentSheet, setEditingStudentSheet] = useState(0)
+  const [selectedStudentID, setSelectedStudentID] = useState(0)
+  const [savingStudentAssignment, setSavingStudentAssignment] = useState(false)
   useEffect(() => {
-    Management.ListExams('').then((items) => {
+    Promise.all([Management.ListExams(''), Management.ListStudents('')]).then(([items, studentRows]) => {
       const available = items ?? []
       setExams(available)
+      setStudents(studentRows ?? [])
       const preferred = Number(window.localStorage.getItem('mga-omr-scan-exam-id'))
       setExamID(available.some((exam) => exam.id === preferred) ? preferred : (available[0]?.id ?? 0))
-    }).catch((cause: Error) => setError(cause.message || 'Daftar ujian gagal dimuat.')).finally(() => setLoading(false))
+    }).catch((cause: Error) => setError(cause.message || 'Daftar ujian atau siswa gagal dimuat.')).finally(() => setLoading(false))
   }, [])
   const reload = async (id: number) => {
     if (!id) { setRows([]); return }
@@ -588,10 +1004,123 @@ function ResultsPage({ openPage }: { openPage: (page: Page) => void }) {
     window.localStorage.setItem(`mga-omr-last-sheet-${examID}`, String(sheetID))
     openPage('scan')
   }
-  return <section className="mx-auto max-w-[1320px] px-4 py-7 md:px-9 md:py-9"><PageHeading kicker="FASE 6 ? MESIN PENILAIAN" title="Hasil & analisis" description="Nilai dihitung dari kunci versi terbaru. Jawaban ambigu ditahan dari nilai akhir sampai diverifikasi." />
+  const toggleDetails = async (sheetID: number) => {
+    if (detailSheetID === sheetID) { setDetailSheetID(0); setDetailError(''); return }
+    setDetailSheetID(sheetID)
+    setDetailError('')
+    if (detailsBySheet[sheetID]) return
+    setDetailLoadingID(sheetID)
+    try {
+      const details = await Management.GetStudentAnswerDetails(sheetID)
+      setDetailsBySheet((current) => ({ ...current, [sheetID]: details ?? [] }))
+    } catch (cause) {
+      setDetailError(cause instanceof Error ? cause.message : 'Rincian jawaban gagal dimuat.')
+    } finally {
+      setDetailLoadingID(0)
+    }
+  }
+  const startAnswerCorrection = (sheetID: number, answer: AnswerDetail) => {
+    setEditingAnswer({ sheetID, answer })
+    setManualSelections(answer.selectedAnswers ?? [])
+    setManualReason('')
+    setDetailError('')
+  }
+  const saveAnswerCorrection = async () => {
+    if (!editingAnswer || !manualActor.trim()) { setDetailError('Nama petugas wajib diisi untuk mencatat perbaikan.'); return }
+    const { sheetID, answer } = editingAnswer
+    setSavingManualAnswer(true); setDetailError(''); setError('')
+    try {
+      await Management.SaveManualAnswer({ sheetId: sheetID, sectionCode: answer.sectionCode, questionNumber: answer.questionNumber, subquestionNumber: answer.subquestionNumber, selectedAnswers: manualSelections, actorName: manualActor.trim(), reason: manualReason.trim() })
+      const refreshed = await Management.GetStudentAnswerDetails(sheetID)
+      setDetailsBySheet((current) => ({ ...current, [sheetID]: refreshed ?? [] }))
+      setEditingAnswer(null); setManualSelections([]); setManualReason('')
+      setMessage(`Jawaban ${answer.sectionCode}-${answer.questionNumber}${answer.subquestionNumber ? `.${answer.subquestionNumber}` : ''} diperbaiki. Nilai dihitung ulang.`)
+      await reload(examID)
+    } catch (cause) { setDetailError(cause instanceof Error ? cause.message : 'Perbaikan jawaban gagal disimpan.') }
+    finally { setSavingManualAnswer(false) }
+  }
+  const startStudentEdit = (sheetID: number, studentID: number) => {
+    setEditingStudentSheet(sheetID)
+    setSelectedStudentID(studentID)
+  }
+  const saveStudentAssignment = async (sheetID: number) => {
+    setSavingStudentAssignment(true); setError('')
+    try {
+      await Management.AssignScannedSheetStudent(sheetID, selectedStudentID)
+      await reload(examID)
+      setEditingStudentSheet(0)
+      setMessage(selectedStudentID ? 'Siswa pada lembar berhasil diperbarui.' : 'Tautan siswa pada lembar dihapus.')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Siswa pada lembar gagal diperbarui.') }
+    finally { setSavingStudentAssignment(false) }
+  }
+  const downloadResults = async () => {
+    if (!examID || downloading) return
+    setDownloading(true); setError(''); setMessage('')
+    try {
+      const file = await Management.DownloadGradingResultsExcel(examID)
+      const binary = window.atob(file.dataBase64)
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+      const link = window.document.createElement('a'); link.href = url; link.download = file.fileName; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setMessage('Hasil jawaban berhasil diunduh.')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Hasil jawaban gagal diunduh.') }
+    finally { setDownloading(false) }
+  }
+  return <section className="mx-auto max-w-[1320px] px-4 py-7 md:px-9 md:py-9"><PageHeading kicker="FASE 6 · MESIN PENILAIAN" title="Hasil & analisis" description="Nilai dihitung dari kunci versi terbaru. Jawaban ambigu ditahan dari nilai akhir sampai diverifikasi." />
     {error && <p className="mb-4 border border-[#c68d72] bg-[#2a211e] p-3 text-sm text-[#ffe0d0]" role="alert">{error}</p>}
-    <div className="mb-5 flex flex-col gap-3 border border-[#71817b] bg-[#151e20] p-4 sm:flex-row sm:items-end"><label className="block min-w-0 flex-1 text-xs font-medium text-[#dce5e0]">Ujian<select className={`${inputClass} mt-1.5`} value={examID} onChange={(event) => { const selected = Number(event.target.value); setExamID(selected); window.localStorage.setItem('mga-omr-scan-exam-id', String(selected)) }} disabled={loading || exams.length === 0}><option value={0}>{loading ? 'Memuat ujian...' : exams.length ? 'Pilih ujian' : 'Belum ada ujian'}</option>{exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.name} ? {exam.subject} ? {exam.className || 'Semua kelas'}</option>)}</select></label><p className="max-w-2xl text-xs leading-5 text-[#bdc9c4]">Kebijakan saat ini: bobot sama untuk setiap respons; MCMA harus cocok tepat; Bagian C dinilai per pernyataan. Jika ada jawaban Perlu verifikasi, nilai akhir ditahan.</p></div>
-    <div className="border border-[#71817b] bg-[#151e20]"><div className="border-b border-[#71817b] px-5 py-3"><h3 className="text-sm font-medium text-[#e1eae5]">Lembar ujian</h3></div>{loading ? <p className="p-5 text-sm text-[#c6efd1]" role="status">Memuat hasil?</p> : rows.length === 0 ? <div className="p-6"><p className="text-sm text-[#e1eae5]">Belum ada hasil scan untuk ujian ini.</p><button type="button" className={`${secondaryButton} mt-4`} onClick={() => openPage('scan')}>Buka Scan Jawaban</button></div> : <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-xs"><thead className="bg-[#1b2727] text-[#dce5e0]"><tr><th className="px-4 py-3 font-medium">Lembar</th><th className="px-4 py-3 font-medium">Nilai</th><th className="px-4 py-3 font-medium">Benar / Salah / Kosong</th><th className="px-4 py-3 font-medium">Verifikasi</th><th className="px-4 py-3 font-medium">Kunci</th><th className="px-4 py-3 font-medium">Tindakan</th></tr></thead><tbody>{rows.map((row) => <tr key={row.sheetId} className="border-t border-[#34413d] align-top"><td className="px-4 py-3"><p className="font-mono text-[#e1eae5]">#{row.sheetId}</p><p className="mt-1 max-w-56 truncate text-[11px] text-[#bdc9c4]">{row.source}</p><p className="mt-1 text-[11px] text-[#9eada7]">{row.scannedAt}</p></td><td className={`whitespace-nowrap px-4 py-3 font-mono font-semibold ${row.finalized ? 'text-[#c6efd1]' : 'text-[#f1ddb9]'}`}>{row.finalized && row.totalScore !== null ? `${row.totalScore.toFixed(2)} / 100` : row.answerKeyVersion ? 'Belum final' : 'Belum dinilai'}</td><td className="whitespace-nowrap px-4 py-3 text-[#dce5e0]">{row.correctCount} / {row.wrongCount} / {row.blankCount}</td><td className="px-4 py-3 text-[#f1ddb9]">{row.reviewCount}</td><td className="px-4 py-3 text-[#dce5e0]">{row.answerKeyVersion ? `v${row.answerKeyVersion}` : '?'}</td><td className="px-4 py-3"><div className="flex flex-wrap gap-2"><button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5`} onClick={() => void regrade(row.sheetId)} disabled={busySheet === row.sheetId}>{busySheet === row.sheetId ? 'Menghitung?' : row.answerKeyVersion ? 'Hitung ulang' : 'Hitung nilai'}</button><button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5`} onClick={() => openSheet(row.sheetId)}>Lihat scan</button></div></td></tr>)}</tbody></table></div>}</div>
+    {message && <p className="mb-4 border border-[#9edbb2] bg-[#1d3028] p-3 text-sm text-[#e1f5e7]" role="status">{message}</p>}
+    <div className="mb-5 grid gap-4 border border-[#71817b] bg-[#151e20] p-4 md:grid-cols-[minmax(0,1fr)_minmax(18rem,1fr)]"><label className="block min-w-0 text-xs font-medium text-[#dce5e0]">Ujian<select className={`${inputClass} mt-1.5`} value={examID} onChange={(event) => { const selected = Number(event.target.value); setExamID(selected); window.localStorage.setItem('mga-omr-scan-exam-id', String(selected)) }} disabled={loading || exams.length === 0}><option value={0}>{loading ? 'Memuat ujian…' : exams.length ? 'Pilih ujian' : 'Belum ada ujian'}</option>{exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.name} · {exam.subject} · {exam.className || 'Semua kelas'}</option>)}</select></label><p className="text-xs leading-5 text-[#bdc9c4]">Kebijakan saat ini: bobot sama untuk setiap respons; MCMA harus cocok tepat; Bagian C dinilai per pernyataan. Jika ada jawaban Perlu verifikasi, nilai akhir ditahan.</p><div className="md:col-span-2"><button type="button" className={secondaryButton} onClick={() => void downloadResults()} disabled={downloading || loading || !examID || rows.length === 0}>{downloading ? 'Menyiapkan Excel…' : 'Unduh hasil jawaban (.xlsx)'}</button></div></div>
+    <div className="border border-[#71817b] bg-[#151e20]">
+      <div className="border-b border-[#71817b] px-5 py-3"><h3 className="text-sm font-medium text-[#e1eae5]">Lembar ujian</h3></div>
+      {loading ? <p className="p-5 text-sm text-[#c6efd1]" role="status">Memuat hasil…</p> : rows.length === 0 ? <div className="p-6"><p className="text-sm text-[#e1eae5]">Belum ada hasil scan untuk ujian ini.</p><button type="button" className={`${secondaryButton} mt-4`} onClick={() => openPage('scan')}>Buka Scan Jawaban</button></div> : <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead className="bg-[#1b2727] text-[#dce5e0]"><tr><th className="px-4 py-3 font-medium">Lembar</th><th className="px-4 py-3 font-medium">Nilai</th><th className="px-4 py-3 font-medium">Benar / Salah / Kosong</th><th className="px-4 py-3 font-medium">Verifikasi</th><th className="px-4 py-3 font-medium">Kunci</th><th className="px-4 py-3 font-medium">Tindakan</th></tr></thead>
+          <tbody>{rows.map((row) => <Fragment key={row.sheetId}>
+            <tr className="border-t border-[#34413d] align-top">
+              <td className="px-4 py-3"><p className="font-medium text-[#e1eae5]">{row.studentName || 'Siswa belum ditautkan'}</p><p className="mt-1 font-mono text-[11px] text-[#bdc9c4]">Lembar #{row.sheetId}</p><p className="mt-1 max-w-56 truncate text-[11px] text-[#bdc9c4]">{row.source}</p><p className="mt-1 text-[11px] text-[#9eada7]">{row.scannedAt}</p></td>
+              <td className={`whitespace-nowrap px-4 py-3 font-mono font-semibold ${row.finalized ? 'text-[#c6efd1]' : 'text-[#f1ddb9]'}`}>{row.finalized && row.totalScore !== null ? `${row.totalScore.toFixed(2)} / 100` : row.answerKeyVersion ? 'Belum final' : 'Belum dinilai'}</td>
+              <td className="whitespace-nowrap px-4 py-3 text-[#dce5e0]">{row.correctCount} / {row.wrongCount} / {row.blankCount}</td>
+              <td className="px-4 py-3 text-[#f1ddb9]">{row.reviewCount}</td>
+              <td className="px-4 py-3 text-[#dce5e0]">{row.answerKeyVersion ? `v${row.answerKeyVersion}` : '—'}</td>
+              <td className="px-4 py-3"><div className="flex flex-wrap gap-2">
+                <button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5`} onClick={() => editingStudentSheet === row.sheetId ? setEditingStudentSheet(0) : startStudentEdit(row.sheetId, row.studentId)} aria-expanded={editingStudentSheet === row.sheetId}>{editingStudentSheet === row.sheetId ? 'Tutup siswa' : 'Ubah siswa'}</button>
+                <button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5`} onClick={() => void toggleDetails(row.sheetId)} aria-expanded={detailSheetID === row.sheetId}>{detailSheetID === row.sheetId ? 'Tutup detail' : 'Detail'}</button>
+                <button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5`} onClick={() => void regrade(row.sheetId)} disabled={busySheet === row.sheetId}>{busySheet === row.sheetId ? 'Menghitung…' : row.answerKeyVersion ? 'Hitung ulang' : 'Hitung nilai'}</button>
+                <button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5`} onClick={() => openSheet(row.sheetId)}>Lihat scan</button>
+              </div></td>
+            </tr>
+            {editingStudentSheet === row.sheetId && <tr><td colSpan={6} className="border-t border-[#34413d] bg-[#101719] px-4 py-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-end"><label className="block w-full max-w-xl text-xs font-medium text-[#dce5e0]">Pilih nama siswa<select className={`${inputClass} mt-1.5`} value={selectedStudentID} onChange={(event) => setSelectedStudentID(Number(event.target.value))}><option value={0}>Tidak ditautkan</option>{students.map((student) => <option key={student.id} value={student.id}>{student.fullName}{student.className ? ` · ${student.className}` : ''}</option>)}</select></label><button type="button" className={primaryButton} onClick={() => void saveStudentAssignment(row.sheetId)} disabled={savingStudentAssignment}>{savingStudentAssignment ? 'Menyimpan...' : 'Simpan siswa'}</button><button type="button" className={secondaryButton} onClick={() => openPage('students')}>Kelola data siswa</button></div>{students.length === 0 && <p className="mt-2 text-xs text-[#bdc9c4]">Belum ada siswa di daftar. Tambahkan siswa terlebih dahulu.</p>}</td></tr>}
+            {detailSheetID === row.sheetId && <tr><td colSpan={6} className="border-t border-[#34413d] bg-[#101719] px-4 py-4">
+              {detailLoadingID === row.sheetId ? <p className="text-xs text-[#c6efd1]" role="status">Memuat jawaban per nomor…</p> : detailError ? <p className="text-xs text-[#ffe0d0]" role="alert">{detailError}</p> : (detailsBySheet[row.sheetId] ?? []).length === 0 ? <p className="text-xs text-[#bdc9c4]" role="status">Belum ada data jawaban untuk lembar ini.</p> : <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="text-[#bdc9c4]"><tr><th className="px-3 py-2 font-medium">Nomor</th><th className="px-3 py-2 font-medium">Jawaban siswa</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Keyakinan</th><th className="px-3 py-2 font-medium">Catatan</th><th className="px-3 py-2 font-medium">Tindakan</th></tr></thead>
+                  <tbody>{detailsBySheet[row.sheetId].map((answer) => {
+                    const answerKey = `${row.sheetId}-${answer.sectionCode}-${answer.questionNumber}-${answer.subquestionNumber}`
+                    const isEditing = editingAnswer?.sheetID === row.sheetId && editingAnswer.answer.sectionCode === answer.sectionCode && editingAnswer.answer.questionNumber === answer.questionNumber && editingAnswer.answer.subquestionNumber === answer.subquestionNumber
+                    const choices = answer.sectionCode === 'A' ? ['A', 'B', 'C', 'D', 'E'] : answer.sectionCode === 'B' ? ['1', '2', '3', '4', '5'] : ['1', '2']
+                    const labels = answer.sectionCode === 'C' ? categoryChoices(answer.questionNumber) : choices
+                    return <Fragment key={answerKey}>
+                      <tr className="border-t border-[#34413d] align-top">
+                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[#e1eae5]">{answer.sectionCode}-{answer.questionNumber}{answer.subquestionNumber ? `.${answer.subquestionNumber}` : ''}</td>
+                        <td className="px-3 py-2 text-[#e1eae5]">{answer.selectedAnswers?.join(', ') || 'Kosong'}</td>
+                        <td className={`whitespace-nowrap px-3 py-2 ${answer.readingStatus === 'review' ? 'text-[#f1ddb9]' : answer.readingStatus === 'blank' ? 'text-[#bdc9c4]' : 'text-[#c6efd1]'}`}>{answer.readingStatus === 'review' ? 'Perlu verifikasi' : answer.readingStatus === 'blank' ? 'Kosong' : 'Terbaca'}</td>
+                        <td className="whitespace-nowrap px-3 py-2 font-mono text-[#dce5e0]">{Math.round(answer.confidence * 100)}%</td>
+                        <td className="min-w-40 px-3 py-2 leading-5 text-[#bdc9c4]">{answer.reason || '-'}</td>
+                        <td className="px-3 py-2"><button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5`} onClick={() => isEditing ? setEditingAnswer(null) : startAnswerCorrection(row.sheetId, answer)} aria-expanded={isEditing}>{isEditing ? 'Batal' : 'Perbaiki'}</button></td>
+                      </tr>
+                      {isEditing && <tr className="border-t border-[#34413d] bg-[#151e20]"><td colSpan={6} className="px-3 py-4"><div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.7fr)]">
+                        <fieldset><legend className="text-xs font-semibold text-[#e1eae5]">Pilih jawaban sesuai pemeriksaan manual</legend><div className="mt-3 flex flex-wrap gap-2">{choices.map((choice, index) => { const checked = manualSelections.includes(choice); const label = labels[index] ?? `Pilihan ${choice}`; return <label key={choice} className={`flex min-h-11 cursor-pointer items-center gap-2 border px-3 py-2 text-xs ${checked ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#dce5e0]'}`}><input type={answer.sectionCode === 'B' ? 'checkbox' : 'radio'} name={`manual-${answerKey}`} checked={checked} onChange={() => setManualSelections((current) => answer.sectionCode === 'B' ? (checked ? current.filter((item) => item !== choice) : [...current, choice]) : [choice])} />{answer.sectionCode === 'C' ? label : answer.sectionCode === 'B' ? `Pilihan ${choice}` : choice}</label>})}<button type="button" className={`${secondaryButton} !min-h-11 !px-3 !py-2 !text-xs`} onClick={() => setManualSelections([])}>Tandai kosong</button></div><p className="mt-2 text-[11px] text-[#bdc9c4]">MCMA dapat memilih lebih dari satu jawaban.</p></fieldset>
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1"><label className="block text-xs font-medium text-[#dce5e0]">Nama petugas<input className={`${inputClass} mt-1.5`} maxLength={160} value={manualActor} onChange={(event) => setManualActor(event.target.value)} /></label><label className="block text-xs font-medium text-[#dce5e0]">Catatan perbaikan (opsional)<input className={`${inputClass} mt-1.5`} maxLength={500} value={manualReason} onChange={(event) => setManualReason(event.target.value)} placeholder="Contoh: jawaban dicocokkan dengan scan" /></label><div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-1"><button type="button" className={primaryButton} onClick={() => void saveAnswerCorrection()} disabled={savingManualAnswer || !manualActor.trim()}>{savingManualAnswer ? 'Menyimpan...' : 'Simpan perbaikan'}</button><button type="button" className={secondaryButton} onClick={() => setEditingAnswer(null)} disabled={savingManualAnswer}>Batal</button></div></div>
+                      </div></td></tr>}
+                    </Fragment>
+                  })}</tbody>
+                </table>
+              </div>}
+            </td></tr>}
+          </Fragment>)}</tbody>
+        </table>
+      </div>}
+    </div>
   </section>
 }
 
@@ -600,9 +1129,57 @@ function OMRReadings({ answers }: { answers: { sectionCode: string; questionNumb
   const blankCount = answers.filter((answer) => answer.readingStatus === 'blank').length
   if (answers.length === 0) return <p className="mt-5 border border-[#71817b] bg-[#101719] p-4 text-xs leading-5 text-[#bdc9c4]" role="status">File scan tersimpan, tetapi hasil pembacaan OMR belum ada. Impor ulang scan untuk menghasilkan pembacaan.</p>
   return <section className="mt-5 border border-[#71817b] bg-[#101719]" aria-labelledby="omr-reading-heading">
-    <div className="border-b border-[#71817b] px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-2"><h4 id="omr-reading-heading" className="text-sm font-semibold text-[#e1eae5]">Pembacaan OMR awal</h4><span className="font-mono text-[10px] text-[#c6efd1]">{answers.length} ITEM ? {reviewCount} VERIFIKASI ? {blankCount} KOSONG</span></div><p className="mt-1 text-xs leading-5 text-[#bdc9c4]">Hasil memakai ambang awal pada template draft. Cocokkan dengan scan dan overlay sebelum digunakan.</p></div>
+    <div className="border-b border-[#71817b] px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-2"><h4 id="omr-reading-heading" className="text-sm font-semibold text-[#e1eae5]">Pembacaan OMR awal</h4><span className="font-mono text-[10px] text-[#c6efd1]">{answers.length} ITEM · {reviewCount} VERIFIKASI · {blankCount} KOSONG</span></div><p className="mt-1 text-xs leading-5 text-[#bdc9c4]">Hasil memakai ambang awal pada template draft. Cocokkan dengan scan dan overlay sebelum digunakan.</p></div>
     <div className="max-h-[420px] overflow-auto"><table className="w-full border-collapse text-left text-xs"><thead className="sticky top-0 bg-[#1b2727] text-[#dce5e0]"><tr><th className="px-3 py-2 font-medium">Soal</th><th className="px-3 py-2 font-medium">Terbaca</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Keyakinan</th><th className="px-3 py-2 font-medium">Alasan</th></tr></thead><tbody>{answers.map((answer) => { const status = answer.readingStatus === 'read' ? 'Terbaca' : answer.readingStatus === 'blank' ? 'Kosong' : 'Perlu verifikasi'; const statusClass = answer.readingStatus === 'read' ? 'text-[#c6efd1]' : answer.readingStatus === 'blank' ? 'text-[#bdc9c4]' : 'text-[#f1ddb9]'; const label = answer.selectedAnswers.map((code) => answer.options.find((option) => option.optionCode === code)?.optionLabel ?? code).join(', ') || '?'; return <tr key={`${answer.sectionCode}-${answer.questionNumber}-${answer.subquestionNumber}`} className="border-t border-[#34413d] align-top"><td className="whitespace-nowrap px-3 py-2 font-mono text-[#e1eae5]">{answer.sectionCode}-{answer.questionNumber}{answer.subquestionNumber ? `.${answer.subquestionNumber}` : ''}</td><td className="px-3 py-2 text-[#e1eae5]">{label}</td><td className={`whitespace-nowrap px-3 py-2 ${statusClass}`}>{status}</td><td className="px-3 py-2 font-mono text-[#dce5e0]">{Math.round(answer.confidence * 100)}%</td><td className="min-w-48 px-3 py-2 leading-5 text-[#bdc9c4]">{answer.reason}</td></tr>})}</tbody></table></div>
   </section>
+}
+
+function OMRLearningPage() {
+  const [exams, setExams] = useState<Exam[]>([])
+  const [selectedExam, setSelectedExam] = useState(0)
+  const [rows, setRows] = useState<OMRLearningStatus[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    Promise.all([Management.ListExams(''), Management.GetOMRLearningStatus()])
+      .then(([examRows, statusRows]) => {
+        if (!active) return
+        const availableExams = examRows ?? []
+        setExams(availableExams)
+        setRows(statusRows ?? [])
+        setSelectedExam((current) => current || availableExams[0]?.id || 0)
+      })
+      .catch((cause: Error) => { if (active) setError(cause.message || 'Status pembelajaran tidak dapat dimuat.') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+  const sectionRows = rows.filter((row) => row.examId === selectedExam)
+  const corrections = sectionRows.reduce((sum, row) => sum + row.corrections, 0)
+  const examples = sectionRows.reduce((sum, row) => sum + row.samples, 0)
+  const sheetCount = sectionRows.reduce((max, row) => Math.max(max, row.sheets), 0)
+  const activeCount = sectionRows.filter((row) => row.active).length
+  const labels: Record<string, string> = { A: 'PG single', B: 'PG campuran', C: 'Kompleks' }
+  return <div className="mx-auto max-w-[1320px] px-4 py-7 md:px-9 md:py-10">
+    <PageHeading kicker="SISTEM · PEMBELAJARAN LOKAL" title="Pembelajaran OMR" description="Lihat jumlah koreksi terkonfirmasi yang menjadi contoh pembelajaran. Model hanya dipakai setelah evaluasi pada lembar terpisah memenuhi ambang." />
+    {error && <p className="mb-5 border border-[#e2a29b] bg-[#351f1d] p-3 text-sm text-[#ffe2df]" role="alert">{error}</p>}
+    <section className="mb-5 border border-[#71817b] bg-[#151e20] p-4 md:p-5" aria-label="Pilih ujian untuk melihat pembelajaran">
+      <label className="block max-w-xl text-xs font-semibold text-[#e1eae5]">Ujian
+        <select className={`${inputClass} mt-2`} value={selectedExam} onChange={(event) => setSelectedExam(Number(event.target.value))} disabled={exams.length === 0}>
+          {exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.name} · {exam.subject} · {exam.className}</option>)}
+        </select>
+      </label>
+    </section>
+    {loading ? <p className="border border-[#71817b] bg-[#151e20] p-5 text-sm text-[#bdc9c4]" role="status">Memuat catatan pembelajaran…</p> : exams.length === 0 ? <p className="border border-[#71817b] bg-[#151e20] p-5 text-sm text-[#bdc9c4]">Belum ada ujian untuk ditampilkan.</p> : <>
+      <section className="grid border-l border-t border-[#71817b] sm:grid-cols-3" aria-label="Ringkasan contoh pembelajaran">
+        {[{ label: 'Respons dikoreksi', value: corrections, note: 'Koreksi terkonfirmasi petugas' }, { label: 'Contoh opsi', value: examples, note: 'Pilihan bertanda dan kosong' }, { label: 'Lembar sumber', value: sheetCount, note: 'Lembar berbeda yang dikoreksi' }].map((item) => <div key={item.label} className="min-h-[126px] border-b border-r border-[#71817b] bg-[#151e20] p-4 md:p-5"><p className="text-xs text-[#c1cdc8]">{item.label}</p><p className="mt-3 font-mono text-3xl font-medium text-[#c6efd1]">{item.value}</p><p className="mt-2 text-[11px] text-[#b0beb8]">{item.note}</p></div>)}
+      </section>
+      <section className="mt-6 border border-[#71817b] bg-[#151e20]" aria-labelledby="learning-state-heading">
+        <div className="border-b border-[#71817b] px-4 py-4 md:px-5"><p className="font-mono text-[10px] tracking-[0.12em] text-[#bac7c2]">STATUS MODEL</p><h3 id="learning-state-heading" className="mt-2 text-base font-medium text-[#e6eee9]">{activeCount ? `Aktif pada ${activeCount} dari 3 bagian` : 'Belum digunakan untuk membaca scan'}</h3><p className="mt-2 max-w-3xl text-xs leading-5 text-[#bdc9c4]">{sectionRows.find((row) => !row.active)?.reason ?? 'Model yang lolos hanya menangani prediksi berkeyakinan tinggi; jawaban meragukan tetap masuk verifikasi.'}</p></div>
+        <div className="divide-y divide-[#34413d]">{sectionRows.map((row) => <div key={row.sectionCode} className="grid gap-2 px-4 py-3 text-sm sm:grid-cols-[minmax(150px,0.7fr)_1fr_auto] sm:items-center md:px-5"><span className="font-medium text-[#e1eae5]">Bagian {row.sectionCode} · {labels[row.sectionCode] ?? row.sectionCode}</span><span className="text-xs text-[#bdc9c4]">{row.corrections} respons · {row.samples} contoh opsi · {row.sheets} lembar</span><span className={`text-xs ${row.active ? 'text-[#c6efd1]' : 'text-[#f1ddb9]'}`}>{row.active ? `Aktif · ${Math.round(row.balancedAccuracy * 100)}% akurasi seimbang` : 'Menunggu data cukup'}</span></div>)}</div>
+      </section>
+    </>}
+  </div>
 }
 
 function ComingSoon({ pageLabel, openPage }: { pageLabel: string; openPage: (page: Page) => void }) {
@@ -610,6 +1187,3 @@ function ComingSoon({ pageLabel, openPage }: { pageLabel: string; openPage: (pag
 }
 
 export default App
-
-
-

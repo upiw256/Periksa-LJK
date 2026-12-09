@@ -6,6 +6,7 @@ require (
 	github.com/go-ole/go-ole v1.3.0
 	github.com/wailsapp/wails/v3 v3.0.0
 	github.com/xuri/excelize/v2 v2.11.1
+	golang.org/x/image v0.45.0
 	modernc.org/sqlite v1.64.0
 )
 

@@ -28,6 +28,8 @@ type OptionReading struct {
 	Marked              bool    `json:"marked"`
 	Uncertain           bool    `json:"uncertain"`
 	CorrectionCandidate bool    `json:"correctionCandidate"`
+	LearnedProbability  float64 `json:"learnedProbability,omitempty"`
+	ModelApplied        bool    `json:"modelApplied,omitempty"`
 }
 
 type AnswerReading struct {
@@ -48,6 +50,12 @@ type optionGroup struct {
 }
 
 func ReadAnswers(binaryPNG []byte, pageWidthPt, pageHeightPt float64, areas []AnswerArea) ([]AnswerReading, error) {
+	return ReadAnswersWithPredictor(binaryPNG, pageWidthPt, pageHeightPt, areas, nil)
+}
+
+type MarkPredictor func(section string, features []float64) (probability float64, applied bool)
+
+func ReadAnswersWithPredictor(binaryPNG []byte, pageWidthPt, pageHeightPt float64, areas []AnswerArea, predictor MarkPredictor) ([]AnswerReading, error) {
 	if pageWidthPt <= 0 || pageHeightPt <= 0 || len(areas) == 0 {
 		return nil, errors.New("dimensi halaman dan area OMR harus tersedia")
 	}
@@ -89,6 +97,9 @@ func ReadAnswers(binaryPNG []byte, pageWidthPt, pageHeightPt float64, areas []An
 			}
 			score, ink := scoreMark(img, rect)
 			option := OptionReading{OptionCode: area.OptionCode, OptionLabel: area.OptionLabel, InkRatio: round3(ink), MarkScore: round3(score)}
+			if predictor != nil {
+				option.LearnedProbability, option.ModelApplied = predictor(group.section, MarkFeatures(img, rect))
+			}
 			reading.Options = append(reading.Options, option)
 			calibrationKey := optionCalibrationKey(group.section, area.OptionCode, area.OptionLabel)
 			calibrationSamples[calibrationKey] = append(calibrationSamples[calibrationKey], score)
@@ -104,6 +115,62 @@ func ReadAnswers(binaryPNG []byte, pageWidthPt, pageHeightPt float64, areas []An
 		readings[i].deriveStatus(baselines)
 	}
 	return readings, nil
+}
+
+// MarkFeatures summarizes the thresholded ink inside an option cell. Values
+// are normalized to [0,1] so the same model can work across scan resolutions.
+func MarkFeatures(img image.Image, rect image.Rectangle) []float64 {
+	bounds := img.Bounds()
+	rect = rect.Intersect(bounds)
+	if rect.Empty() {
+		return make([]float64, 8)
+	}
+	marginX, marginY := int(float64(rect.Dx())*0.30), int(float64(rect.Dy())*0.28)
+	inner := image.Rect(rect.Min.X+marginX, rect.Min.Y+marginY, rect.Max.X-marginX, rect.Max.Y-marginY).Intersect(rect)
+	if inner.Empty() {
+		inner = rect
+	}
+	var total, left, right, top, bottom, diagA, diagB float64
+	width, height := inner.Dx(), inner.Dy()
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			if colorGray(img.At(inner.Min.X+x, inner.Min.Y+y)) >= 128 {
+				continue
+			}
+			total++
+			if x < width/2 {
+				left++
+			} else {
+				right++
+			}
+			if y < height/2 {
+				top++
+			} else {
+				bottom++
+			}
+			if absInt(x*height-y*width) < max(width, height)*2 {
+				diagA++
+			}
+			if absInt((width-1-x)*height-y*width) < max(width, height)*2 {
+				diagB++
+			}
+		}
+	}
+	area := float64(width * height)
+	return []float64{total / area, left / area, right / area, top / area, bottom / area, diagA / area, diagB / area, maxFloat(total/area, maxFloat(diagA, diagB)/area)}
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+func maxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func optionCalibrationKey(section, optionCode, optionLabel string) string {
@@ -179,11 +246,18 @@ func (r *AnswerReading) deriveStatus(baselines map[string]float64) {
 			strongMarkDelta = 0.04
 			uncertainMarkDelta = 0.025
 		}
-		switch {
-		case delta >= strongMarkDelta && ((r.SectionCode != "B" && r.SectionCode != "C") || r.Options[i].MarkScore >= 0.10):
+		if r.Options[i].ModelApplied && r.Options[i].LearnedProbability >= 0.95 {
 			r.Options[i].Marked = true
-		case delta >= uncertainMarkDelta || uniformlyDark && r.Options[i].MarkScore >= 0.28:
-			r.Options[i].Uncertain = true
+		} else if r.Options[i].ModelApplied && r.Options[i].LearnedProbability <= 0.05 {
+			r.Options[i].Marked = false
+			r.Options[i].Uncertain = false
+		} else {
+			switch {
+			case delta >= strongMarkDelta && ((r.SectionCode != "B" && r.SectionCode != "C") || r.Options[i].MarkScore >= 0.10):
+				r.Options[i].Marked = true
+			case delta >= uncertainMarkDelta || uniformlyDark && r.Options[i].MarkScore >= 0.28:
+				r.Options[i].Uncertain = true
+			}
 		}
 		if r.Options[i].Marked || r.Options[i].Uncertain {
 			r.SelectedAnswers = append(r.SelectedAnswers, r.Options[i].OptionCode)
@@ -193,6 +267,27 @@ func (r *AnswerReading) deriveStatus(baselines map[string]float64) {
 		}
 		if r.Options[i].Uncertain {
 			uncertain++
+		}
+	}
+	// PG and true/false rows have one answer. One candidate is accepted even if
+	// printed letters leave weak residual ink in neighboring options; multiple
+	// candidates remain review cases. MCMA keeps every independently checked box.
+	singleCandidateRead := false
+	if r.SectionCode != "B" {
+		if marked == 1 {
+			selected := ""
+			for i := range r.Options {
+				if r.Options[i].Marked {
+					selected = r.Options[i].OptionCode
+					continue
+				}
+				r.Options[i].Uncertain = false
+			}
+			r.SelectedAnswers = []string{selected}
+			uncertain = 0
+			singleCandidateRead = true
+		} else if marked == 0 && uncertain == 1 {
+			singleCandidateRead = true
 		}
 	}
 	correctionDetected := false
@@ -228,10 +323,13 @@ func (r *AnswerReading) deriveStatus(baselines map[string]float64) {
 	switch {
 	case correctionDetected:
 		r.ReadingStatus, r.Confidence = "review", min(0.79, confidence)
+	case singleCandidateRead:
+		r.ReadingStatus, r.Confidence = "read", min(0.79, max(0.55, confidence))
+		r.Reason = "Satu pilihan terdeteksi pada respons satu-jawaban."
 	case r.Reason != "":
 		r.ReadingStatus, r.Confidence = "review", min(0.79, confidence)
 	case maxDelta < 0.035 && !uniformlyDark:
-		r.ReadingStatus, r.Confidence, r.Reason = "blank", min(0.79, round3(max(0.5, 1-maxDelta*4))), "Tidak ada tanda yang cukup berbeda dari cetakan dasar pada pilihan."
+		r.ReadingStatus, r.Confidence, r.Reason = "review", min(0.79, round3(max(0.5, 1-maxDelta*4))), "Tidak ada pilihan yang terdeteksi; pastikan jawaban memang kosong."
 	case uncertain > 0:
 		r.ReadingStatus, r.Confidence = "review", min(0.79, confidence)
 		r.Reason = "Tanda berbeda tipis dari cetakan dasar; pilihan kandidat ditampilkan untuk verifikasi."
@@ -247,8 +345,8 @@ func (r *AnswerReading) deriveStatus(baselines map[string]float64) {
 		}
 	}
 	if len(r.SelectedAnswers) == 0 && r.ReadingStatus != "review" {
-		r.ReadingStatus = "blank"
-		r.Reason = "Tidak ada pilihan yang terdeteksi."
+		r.ReadingStatus = "review"
+		r.Reason = "Tidak ada pilihan yang terdeteksi; pastikan jawaban memang kosong."
 	}
 }
 

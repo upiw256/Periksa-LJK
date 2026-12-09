@@ -54,6 +54,7 @@ func main() {
 		Height:           820,
 		MinWidth:         800,
 		MinHeight:        600,
+		StartState:       application.WindowStateMaximised,
 		BackgroundColour: application.NewRGB(16, 23, 25),
 		URL:              "/",
 	})

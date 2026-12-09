@@ -20,4 +20,6 @@ export interface OptionReading {
     "marked": boolean;
     "uncertain": boolean;
     "correctionCandidate": boolean;
+    "learnedProbability"?: number;
+    "modelApplied"?: boolean;
 }

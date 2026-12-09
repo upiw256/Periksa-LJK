@@ -16,8 +16,8 @@ func TestOpenCreatesReadableDatabaseAndAppliesMigrationsOnce(t *testing.T) {
 	if err := db.QueryRow("SELECT value FROM app_metadata WHERE key = 'schema_version'").Scan(&version); err != nil {
 		t.Fatalf("read migrated metadata: %v", err)
 	}
-	if version != "2" {
-		t.Fatalf("schema version = %q, want 2", version)
+	if version != "5" {
+		t.Fatalf("schema version = %q, want 5", version)
 	}
 	var foreignKeys int
 	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&foreignKeys); err != nil || foreignKeys != 1 {
@@ -36,8 +36,8 @@ func TestOpenCreatesReadableDatabaseAndAppliesMigrationsOnce(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatalf("read migrations: %v", err)
 	}
-	if count != 2 {
-		t.Fatalf("migration count = %d, want 2", count)
+	if count != 6 {
+		t.Fatalf("migration count = %d, want 6", count)
 	}
 }
 
@@ -67,14 +67,14 @@ func TestOpenUpgradesExistingVersionOneDatabase(t *testing.T) {
 	if err := db.QueryRow("SELECT value FROM app_metadata WHERE key='schema_version'").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != "2" {
-		t.Fatalf("schema version = %q, want 2", version)
+	if version != "5" {
+		t.Fatalf("schema version = %q, want 5", version)
 	}
 	var tables int
-	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('students','exams','templates','answer_keys','answer_key_items','scan_sessions','scanned_sheets','student_answers','grading_results','verification_logs')").Scan(&tables); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('students','exams','templates','answer_keys','answer_key_items','scan_sessions','scanned_sheets','student_answers','grading_results','verification_logs','manual_read_regions')").Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 10 {
-		t.Fatalf("domain table count = %d, want 10", tables)
+	if tables != 11 {
+		t.Fatalf("domain table count = %d, want 11", tables)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	_ "golang.org/x/image/bmp"
 	"image"
 	"image/color"
 	"image/draw"
@@ -33,7 +34,7 @@ func ProcessImage(source []byte) (Processed, error) {
 	if err != nil {
 		return Processed{}, fmt.Errorf("baca gambar: %w", err)
 	}
-	if format != "png" && format != "jpeg" {
+	if format != "png" && format != "jpeg" && format != "bmp" {
 		return Processed{}, fmt.Errorf("format gambar %q belum didukung", format)
 	}
 	if config.Width < 16 || config.Height < 16 || int64(config.Width)*int64(config.Height) > 50_000_000 {

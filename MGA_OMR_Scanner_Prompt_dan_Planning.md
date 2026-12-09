@@ -463,34 +463,35 @@ yang sama dengan hasil perhitungan acuan.
 
 ### Fase 7 --- Verifikasi manual
 
--   [ ] Buat daftar lembar yang perlu diverifikasi.
--   [ ] Tampilkan gambar scan asli.
--   [ ] Tampilkan hasil normalisasi.
--   [ ] Tampilkan crop setiap area jawaban.
--   [ ] Tandai pilihan yang terdeteksi.
--   [ ] Tampilkan alasan status ambigu.
--   [ ] Sediakan kontrol untuk mengganti jawaban.
--   [ ] Sediakan kontrol untuk mengosongkan jawaban.
--   [ ] Simpan identitas petugas dan waktu perubahan.
--   [ ] Simpan nilai sebelum dan sesudah perubahan.
--   [ ] Hitung ulang nilai setelah perubahan.
--   [ ] Buat test alur verifikasi.
--   [ ] Uji agar perubahan manual tidak mengubah gambar asli.
+-   [x] Buat daftar lembar yang perlu diverifikasi.
+-   [x] Tampilkan gambar scan asli.
+-   [x] Tampilkan hasil normalisasi.
+-   [x] Tampilkan crop setiap area jawaban.
+-   [x] Tandai pilihan yang terdeteksi.
+-   [x] Tampilkan alasan status ambigu.
+-   [x] Sediakan kontrol untuk mengganti jawaban.
+-   [x] Sediakan kontrol untuk mengosongkan jawaban.
+-   [x] Simpan identitas petugas dan waktu perubahan.
+-   [x] Simpan nilai sebelum dan sesudah perubahan.
+-   [x] Hitung ulang nilai setelah perubahan.
+-   [x] Buat test alur verifikasi.
+-   [x] Uji agar perubahan manual tidak mengubah gambar asli.
 
 **Kriteria lulus fase:** guru dapat memeriksa dan memperbaiki hasil
 tanpa kehilangan hasil scan asli atau jejak perubahan.
 
 ### Fase 8 --- Alur scan end-to-end
 
--   [ ] Buat alur memilih ujian sebelum scan.
--   [ ] Buat alur scan satu lembar.
--   [ ] Buat alur scan beberapa lembar dalam satu sesi.
--   [ ] Buat identifikasi NISN/nomor peserta.
--   [ ] Buat deteksi lembar duplikat.
--   [ ] Buat penanganan lembar yang salah template.
--   [ ] Buat pemrosesan antrean 1--30 lembar.
--   [ ] Buat indikator progres.
--   [ ] Buat pemulihan jika proses terhenti.
+-   [x] Buat alur memilih ujian sebelum scan.
+-   [x] Buat alur scan satu lembar.
+-   [x] Buat alur scan beberapa lembar dalam satu sesi.
+-   [x] Wajibkan pilih siswa sebelum scan/upload dan simpan identitas ke antrean.
+-   [x] Buat identifikasi/tautkan siswa melalui NISN atau nomor peserta dari daftar siswa.
+-   [x] Buat deteksi lembar duplikat berdasarkan hash sumber dan hasil threshold; tandai duplikat di hasil.
+-   [ ] Buat deteksi template salah yang dapat membedakan lembar bertemplate lain.
+-   [x] Buat pemrosesan antrean 1--30 lembar.
+-   [x] Buat indikator progres.
+-   [x] Buat pemulihan antrean unggahan dan sesi WIA setelah proses terhenti.
 -   [ ] Uji satu sesi penuh dengan lembar nyata.
 -   [ ] Cocokkan hasil seluruh lembar dengan pemeriksaan manual.
 
@@ -501,7 +502,7 @@ tertukar antar siswa.
 ### Fase 9 --- Laporan dan ekspor
 
 -   [ ] Buat tabel hasil per siswa.
--   [ ] Buat detail jawaban per nomor.
+-   [x] Tampilkan detail jawaban siswa per nomor pada halaman Hasil & analisis.
 -   [ ] Buat rekap benar, salah, kosong, dan perlu verifikasi.
 -   [ ] Buat ringkasan nilai kelas.
 -   [ ] Buat analisis butir soal dasar.
@@ -1257,3 +1258,148 @@ Bobot per respons dan cakupan kunci harus sesuai struktur ujian; hasil belum dip
 ## 31. Perbaikan karakter UI
 
 Pada 2026-12-09, teks UI di `frontend/src/App.tsx` diperbaiki setelah ditemukan karakter UTF-8 yang sebelumnya tersimpan sebagai mojibake, misalnya pemisah `·` tampil sebagai `Â·` dan elipsis `…` tampil sebagai `â€¦`. Sumber teks dikembalikan ke UTF-8 yang benar. Pemeriksaan sumber frontend tidak menemukan pola karakter mojibake yang sama, dan `wails3 build` berhasil. Data ujian pengguna tidak perlu diubah karena karakter rusak berasal dari label statis UI.
+
+
+## 32. Deteksi scanner WIA Epson ES-50
+
+Pada 2026-12-09, Windows WIA melaporkan Epson ES-50 dengan `DeviceInfo.Type=1`, tetapi provider aplikasi hanya menerima tipe `2`, sehingga perangkat terlewat saat daftar scanner disusun. Konstanta tipe scanner diperbaiki menjadi `1`. Frontend berhasil dibangun; executable Windows dikompilasi langsung dengan Go setelah task `wails3 build` gagal menemukan file resource `.syso` yang baru dibuat. Perangkat dikenali oleh WIA pada pemeriksaan lokal; pemindaian fisik dari aplikasi masih perlu dicoba setelah aplikasi dibuka ulang.
+
+
+## 33. Hapus riwayat scan dan maksimalkan jendela saat dibuka
+
+Pada 2026-12-09, halaman Scan menyediakan tombol `Hapus semua riwayat` untuk ujian terpilih. Konfirmasi menjelaskan bahwa gambar, hasil preprocessing, jawaban, dan nilai akan dihapus permanen; data ujian dan kunci jawaban tetap ada. Layanan menolak penghapusan saat ada sesi yang sedang memindai/memproses, menghapus sesi dan relasi database secara berantai, menghapus folder file tiap sesi dari direktori scan lokal, lalu menjalankan `VACUUM` untuk mengembalikan ruang database. Jendela aplikasi memakai `WindowStateMaximised` saat pertama dibuka, tetap dengan title bar dan taskbar Windows. Build `wails3 build` berhasil.
+
+
+## 34. Perbaikan transfer WIA Epson ES-50
+
+Pada 2026-12-09, transfer scan gagal karena kode memberi ID properti WIA langsung ke `Properties.Item`, padahal koleksi Automation menerima posisi atau nama. Properti kini dicari dengan iterasi koleksi lalu pencocokan `PropertyID`. ID orientasi dibetulkan dari photometric interpretation (6153) menjadi orientation (6156), dan nilai portrait/landscape mengikuti WIA (0/1). Build Windows berhasil. Scan fisik setelah perbaikan belum dicoba.
+
+
+## 35. Dukungan format BMP dari transfer scanner
+
+Pada 2026-12-09, Epson ES-50 mengembalikan gambar BMP walaupun pemanggil WIA meminta PNG. Berkas `sheet-001.png` yang diterima dimulai dengan signature BMP (`BM`), sehingga decoder sebelumnya melaporkan `image: unknown format`. Preprocessing kini menerima BMP; sesi mesin mendeteksi format hasil aktual, menyesuaikan ekstensi/MIME, dan mempertahankan PNG/JPEG untuk unggahan. Scan fisik setelah perubahan ini perlu dicoba.
+
+
+## 36. Implementasi awal Fase 7: verifikasi manual
+
+Pada 2026-12-09, halaman Verifikasi menampilkan antrean jawaban ambigu, scan asli, grayscale normalisasi, threshold, serta crop setiap opsi untuk respons terpilih. Petugas dapat memilih jawaban atau menandai kosong, mengisi nama dan catatan, lalu menyimpan perubahan. Layanan hanya menerima respons yang masih berstatus `review` dan memvalidasi pilihan terhadap template. Setiap perubahan mencatat petugas, waktu, alasan, dan snapshot jawaban sebelum/sesudah; nilai lama dihapus dan dihitung ulang bila kunci tersedia. Gambar sumber tidak ditulis ulang oleh alur verifikasi. Test alur `TestManualVerificationLogsChangeAndPreservesOriginalImage` lulus dan memeriksa antrean, crop, log, status jawaban, dan hash scan asli. Build `wails3 build` berhasil. Pemeriksaan interaksi UI langsung belum dilakukan; Fase 7 belum lulus kriteria penerimaan sampai alur layar diperiksa secara manual.
+
+
+## 37. Koreksi arah: seleksi manual blok jawaban pada gambar
+
+Pada 2026-12-09, pengguna mengoreksi bahwa pembacaan manual harus dilakukan pada gambar hasil scan. Alurnya adalah memilih jenis jawaban (PG, PG campuran, atau kompleks), menarik satu kotak mengelilingi seluruh blok/tabel jawaban jenis tersebut, lalu meminta aplikasi membaca semua nomor di blok itu menggunakan susunan ROI relatif dari template. Seleksi PG, PG campuran, dan kompleks disimpan terpisah sehingga petugas dapat mengganti jenis, menyeleksi blok berikutnya, lalu membaca ulang masing-masing bagian. Tidak ada pemilihan nomor satu per satu maupun konfirmasi jawaban lewat crop manual.
+
+Backend memetakan seluruh area opsi template untuk bagian terpilih ke kotak blok yang diseleksi, membaca tanda OMR, menyimpan respons beserta keyakinan dan status, mencatat perubahan di jejak verifikasi, lalu menghitung ulang nilai jika kunci tersedia. File gambar sumber tidak diubah. Setelah pembacaan blok, panel menampilkan respons bagian itu termasuk nomor, pilihan terbaca, dan status. Build `wails3 build` berhasil. Pemeriksaan visual dengan scan pengguna tetap diperlukan untuk memastikan susunan ROI di dalam tiap blok cocok dengan cetakan.
+
+
+## 38. Crop verifikasi mengikuti seleksi blok manual
+
+Pada 2026-12-09, pengguna melaporkan crop Verifikasi masih memperlihatkan teks cetakan setelah pembacaan blok manual. Penyebabnya, pembacaan manual sudah memakai ROI yang dipetakan ke blok terpilih, tetapi layanan crop verifikasi masih memakai koordinat template asli. Migrasi skema menyimpan seleksi terakhir per lembar dan bagian. Crop verifikasi kemudian menerapkan pemetaan blok tersimpan yang sama ke ROI pilihan, agar pemeriksaan menampilkan gelembung pada area yang dibaca. Build berhasil setelah perubahan; cocokkan crop pada lembar fisik untuk verifikasi visual.
+
+## 39. Pemulihan tabel area blok manual
+
+Pada 2026-12-09, aplikasi melaporkan `no such table: manual_read_regions` saat menyimpan seleksi. Service kini memastikan tabel penyimpanan area blok tersedia sebelum membaca ulang blok atau memuat crop verifikasi, sehingga database lama/berbeda status migrasinya dapat pulih sendiri. Build diperlukan sebelum menguji ulang.
+
+## 40. Pilihan terdeteksi ganda saat verifikasi PG
+
+Pada 2026-12-09, state radio untuk PG semula diisi dengan seluruh kandidat deteksi OMR. Browser hanya menampilkan satu radio terpilih, tetapi frontend tetap mengirim beberapa pilihan sehingga backend menolak simpan. Untuk PG dan pernyataan kompleks, kandidat otomatis kini hanya dipilih bila tepat satu; jika beberapa terdeteksi, petugas harus memilih satu secara eksplisit. MCMA tetap memuat beberapa kandidat. Penyimpanan juga memvalidasi jumlah pilihan di frontend sebelum memanggil layanan.
+
+## 41. Pisahkan nomor soal dari ROI opsi PG
+
+Pada 2026-12-09, crop opsi pertama Bagian A memperlihatkan nomor cetak (misalnya 12), sementara crop berikutnya bergeser satu pilihan. Template PG dikoreksi dengan menggeser ROI opsi satu kolom ke kanan; pemetaan seleksi blok juga menyertakan kolom nomor di sisi kiri. Nomor soal tetap ditampilkan sebagai identitas respons di Verifikasi (contoh A-12), dan tidak menjadi pilihan yang bisa dicentang. Build dan validasi visual scan masih perlu dilakukan.
+
+## 42. Ukuran kertas dan orientasi dinamis
+
+Pada 2026-12-09, pengguna melaporkan crop Bagian C/kompleks tidak sesuai dan meminta pengaturan Orientasi template menyediakan ukuran A4 sampai F4 serta mode otomatis. Halaman Scan kini menawarkan Otomatis, A5, A4, A3, F4, Letter, Legal, serta orientasi otomatis/portrait/landscape untuk mesin scanner dan unggahan. Deteksi otomatis memilih preset dengan rasio gambar terdekat. Geometri kertas disimpan per lembar; ROI, overlay, crop verifikasi, serta pembacaan OMR memakai skala preset terpilih/deteksi terhadap ukuran desain template. Migration schema v5 menambahkan geometri kertas pada data lembar. Build `wails3 build` berhasil. Validasi dengan scan fisik masih diperlukan untuk memastikan slicing Bagian C dan pilihan ukuran otomatis sesuai sumber nyata.
+
+
+## 43. Crop utuh satu soal Bagian C
+
+Pada 2026-12-09, crop C-8.1 masih mengambil judul tabel (Soal No. 8/Benar) karena pemetaan area blok tidak menyisakan kolom label dan baris judul. Pemetaan manual kini memasukkan ruang label di kiri dan ruang header di atas untuk bagian B/C. Halaman Verifikasi untuk Bagian C juga menampilkan crop tabel penuh per nomor soal (empat pernyataan Benar/Salah) bersamaan crop pilihan bagi pernyataan aktif, agar petugas dapat melihat konteks satu soal. Build dan verifikasi pada scan lampiran diperlukan untuk memastikan crop mencakup tabel dengan tepat.
+
+## 44. Deteksi tunggal yang kuat tidak perlu verifikasi
+
+Pada 2026-12-09, crop hasil pemetaan terbaru terlihat jelas tetapi status dan pilihan yang tersimpan masih berasal dari pembacaan sebelum ROI diperbaiki. Pembacaan lama tidak berubah otomatis; blok harus dibaca ulang untuk memperbarui respons. Selain itu, mesin OMR kini mengabaikan skor residual kecil dari teks opsi lain bila tepat satu tanda pilihan tunggal melewati ambang kuat dan unggul jelas atas kandidat berikutnya. Kasus dengan tanda ganda, koreksi, atau skor berdekatan tetap memerlukan verifikasi. Build diperlukan.
+
+## 45. Kurangi preprocessing berulang saat penyimpanan
+
+Pada 2026-12-09, pengguna melaporkan simpan hasil lambat. Penyebab yang ditemukan: setiap pembaruan jawaban memanggil `GetScannedSheet`, yang menjalankan preprocessing penuh lagi walau grayscale dan threshold sudah tersimpan; pembacaan ulang blok juga memproses ulang scan sumber. Layanan kini menggunakan PNG grayscale/biner tersimpan, membaca metadata preprocessing yang disimpan bersama lembar, dan hanya memproses sumber bila cache hilang. Respons simpan/verifikasi tidak mengirim ulang data gambar besar; UI mempertahankan gambar yang sudah terbuka. Build berhasil; bandingkan waktu simpan pada scan besar.
+
+
+## 46. Aturan baca per jenis tanda
+
+Pada 2026-12-09, pengguna menetapkan aturan baca berdasarkan bentuk lembar: PG membandingkan kotak huruf A–E; satu kandidat dibaca otomatis, lebih dari satu kandidat masuk verifikasi. PG campuran mengevaluasi centang tiap kotak secara independen sehingga beberapa centang sah. Bagian C membaca kotak Benar/Salah per baris dari atas ke bawah, dengan baris pertama sebagai Pernyataan 1; setiap pernyataan menjadi satu respons satu-pilihan. Pembacaan satu kandidat A/C kini diterima walau ada residu cetakan tipis di opsi lain; tanda ganda tetap diverifikasi. Build dan scan contoh perlu diperiksa untuk mengonfirmasi posisi ROI.
+
+## 47. Unduh dan unggah template Excel kunci jawaban
+
+Pada 2026-12-09, halaman Kunci jawaban menyediakan unduh template `.xlsx` berdasarkan peta soal ujian terpilih dan unggah kembali file yang telah diisi. Template memiliki sheet `Kunci Jawaban` berisi bagian, nomor soal, nomor pernyataan, jenis soal, jumlah jawaban benar, dan kunci jawaban, serta sheet `Petunjuk`. PG diisi satu huruf A–E, PG campuran diisi beberapa huruf dipisahkan koma beserta jumlah jawaban benar, dan Bagian C diisi label kategori yang sesuai pada tiap pernyataan. Impor memvalidasi isian lalu menyimpan kunci sebagai versi baru; versi lama tetap tercatat. File `.xlsx` dibatasi maksimal 12 MB. Build aplikasi perlu dijalankan sebelum fitur dicoba.
+
+## 48. Tata letak kontrol impor kunci Excel
+
+Pada 2026-12-09, pengguna melaporkan panel Kunci jawaban berantakan karena kontrol ujian, jumlah item, dan aksi Excel dipaksa dalam satu baris flex tanpa wrap. Panel kini memakai grid responsif: pilihan ujian dan jumlah item berada di area terpisah, sedangkan unduh dan pemilih file berada pada baris aksi berikutnya. Pemilih file tampil langsung dan memiliki indikator fokus keyboard. Status impor diumumkan saat validasi dan penyimpanan berlangsung. Build frontend berhasil.
+
+## 49. Unduh hasil jawaban siswa dan perbaikan label ujian
+
+Pada 2026-12-09, halaman Hasil & analisis menyediakan unduhan `.xlsx` untuk ujian terpilih. File memuat sheet Ringkasan (identitas siswa bila sudah ditautkan, sumber scan, skor, jumlah benar/salah/kosong, status verifikasi, dan versi kunci) dan Rincian Jawaban (jawaban per soal/pernyataan, kunci pada versi penilaian, status baca, keyakinan, dan catatan). Lembar yang belum ditautkan ke siswa diberi nama `Lembar #ID`. Ekspor mencakup semua lembar scan ujian, termasuk yang belum memiliki nilai. Label pilihan ujian pada halaman Hasil menggunakan pemisah titik tengah agar tidak menampilkan tanda `?`; teks hasil yang sama juga dibersihkan. Build Go dan frontend berhasil.
+
+## 50. Implementasi alur antrean Fase 8
+
+Pada 2026-12-09, scan mesin dan unggahan gambar/PDF menggunakan sesi database dengan nomor halaman. Antrean dibatasi 1–30 lembar; PDF disimpan dalam satu sesi dan dapat dilanjutkan dengan memilih ulang file yang sama setelah pindah menu atau aplikasi dibuka lagi. Progres halaman tersimpan di database; sesi WIA menyimpan ID antrean dan halaman selesai di localStorage agar dapat dilanjutkan. File PDF sumber tidak disimpan.
+
+Setiap lembar menyimpan hash gambar sumber dan hash hasil threshold. Hash identik pada ujian yang sama ditandai pada preview dan riwayat. Bila rasio atau ukuran hasil deteksi berbeda dari ukuran template, UI menampilkan peringatan. Lembar dapat ditautkan secara manual ke data siswa dengan mencocokkan nama, NISN, atau nomor peserta; OCR identitas otomatis belum dibuat. Peringatan ukuran/rasio belum dapat mengenali lembar dari template lain yang memiliki ukuran sama.
+
+Migrasi database v7 menambah metadata antrean, nomor halaman, hash normalisasi, dan relasi duplikat. Migrasi v8 mengaitkan siswa ke antrean sebelum halaman diproses; semua halaman pada antrean menjadi milik siswa terpilih dan sesi yang sudah dimulai tidak dapat dialihkan ke siswa lain. UI scan meminta siswa sebelum tombol mesin atau unggah aktif, menyimpan pilihan pada perangkat, serta menampilkan identitas pada preview hasil.
+
+Perbaikan kompatibilitas meninjau kolom metadata antrean saat startup. Jika catatan migrasi lama menyatakan v7/v8 sudah diterapkan tetapi kolom seperti `normalized_hash` belum tersedia, kolom dan indeks yang diperlukan dipulihkan secara idempoten tanpa menghapus data scan.
+
+Build Go dan frontend berhasil. Belum ada tes otomatis atau uji scanner/lembar fisik pada perubahan ini. Checklist deteksi template beda yang lebih lengkap, satu sesi nyata, dan pencocokan seluruh hasil terhadap pemeriksaan manual tetap terbuka; Fase 8 belum dinyatakan lulus.
+
+## 51. Detail jawaban per nomor pada hasil ujian
+
+Pada 2026-12-09, setiap baris hasil ujian memiliki tombol **Detail** untuk membuka daftar jawaban yang dibaca per nomor tanpa meninggalkan halaman. Rincian memuat bagian/nomor soal, pilihan siswa, status baca, tingkat keyakinan, dan catatan pembacaan. Data rincian diambil langsung dari jawaban tersimpan tanpa memuat ulang gambar scan. Binding frontend dan registry method backend harus berasal dari build yang sama; setelah metode binding berubah, tutup proses lama dan jalankan ulang aplikasi. Build Go dan frontend berhasil.
+
+## 52. Usulan pembelajaran OMR dari koreksi petugas
+
+Pengguna mengusulkan agar koreksi manual membantu aplikasi membaca tanda OMR dengan lebih akurat dari waktu ke waktu. Pembelajaran harus memakai hanya hasil yang benar-benar dikonfirmasi petugas, bukan tebakan mesin atau hasil penilaian kunci. Sasaran belajar adalah pola visual tanda pada opsi (kosong, centang, arsiran, koreksi/coretan), bukan menghafal jawaban ujian.
+
+Data belajar harus dikaitkan dengan versi template, bagian/jenis soal, geometri kertas, dan kondisi scan. Data siswa tidak diperlukan untuk melatih pengenal tanda. Model berjalan lokal agar scan dan koreksi tidak dikirim keluar perangkat. Model kandidat hanya boleh dipakai setelah dievaluasi pada sampel terpisah yang sudah dikonfirmasi; metrik harus menunjukkan penurunan salah baca tanpa mengorbankan kemampuan menahan kasus ambigu untuk verifikasi. Jawaban dengan keyakinan rendah tetap masuk antrean verifikasi.
+
+## 54. Pembelajaran OMR lokal dari verifikasi
+
+Pada 2026-12-09, pembelajaran OMR lokal mulai diimplementasikan. Hanya jawaban yang disimpan secara eksplisit oleh petugas melalui verifikasi atau fitur Perbaiki yang menjadi label. Jawaban hasil scan awal dan pembacaan blok manual otomatis tidak dianggap sebagai label manusia. Untuk setiap opsi pada respons terkonfirmasi, aplikasi menyimpan fitur citra biner/threshold dan label ditandai atau kosong. Nama, NISN, dan nomor peserta tidak disimpan dalam data latih. Contoh terikat ke lembar, ujian, ID serta versi template, bagian, nomor soal/pernyataan, dan opsi. Menghapus riwayat lembar akan menghapus contoh terkait melalui foreign key.
+
+Model klasifikasi logistik ringan berjalan di perangkat. Evaluasi dipisah berdasarkan ID lembar, bukan opsi, sehingga opsi dari lembar yang sama tidak tersebar antara data latih dan evaluasi. Model memerlukan sedikitnya 8 lembar, 6 lembar latih, 2 lembar evaluasi, 40 opsi latih, 12 opsi evaluasi, serta minimal 10 contoh tanda dan 10 contoh kosong. Model baru dipakai bila akurasi seimbang evaluasi sekurangnya 92%, presisi 95%, dan recall 80%. Jika data/evaluasi belum cukup atau tidak lolos ambang, pembacaan tetap memakai aturan OMR sebelumnya.
+
+Model yang lolos hanya mengubah klasifikasi opsi pada probabilitas sekurangnya 95% untuk tanda atau paling banyak 5% untuk kosong. Area yang berada di antara dua ambang memakai aturan OMR yang telah ada, sehingga kasus ambigu tetap diverifikasi. Fitur ini aktif secara lokal setelah migrasi skema v9. Model memengaruhi hasil scan berikutnya saja; hasil lama tidak dihitung ulang otomatis. API layanan menyediakan status per ujian/bagian, pengaturan aktif/nonaktif, serta penghapusan seluruh contoh pembelajaran. Build Go berhasil; evaluasi dengan data koreksi nyata belum dapat dilakukan.
+
+## 56. Angka kemajuan pembelajaran OMR
+
+Pada 2026-12-09, pengguna meminta jumlah pembelajaran ditampilkan. Halaman Pengaturan kini menampilkan jumlah respons terkonfirmasi, contoh opsi bertanda/kosong, dan lembar sumber untuk ujian terpilih, beserta status model per Bagian A/B/C. Respons dihitung sekali per nomor/pernyataan yang diverifikasi; contoh opsi menghitung label positif dan negatif yang dipakai untuk klasifikasi. Angka diambil dari database lokal dan berubah setelah verifikasi disimpan.
+
+## 57. Unduh template impor data siswa
+
+Pada 2026-12-09, halaman Data siswa menambahkan tombol **Unduh template Excel** di samping tombol impor. Workbook berisi sheet `Data Siswa` dengan header `Nama`, `NISN`, `No Peserta`, dan `Kelas`, sesuai pemetaan header impor yang tersedia. Nama wajib diisi; kolom lain opsional. NISN dan nomor peserta diformat sebagai teks agar nol di depan dapat dipertahankan. Sheet `Petunjuk` menjelaskan pengisian. File dapat langsung diunggah melalui impor XLSX. Build Go, binding Wails, dan frontend diperlukan sebelum tombol digunakan.
+
+## 58. Perbaiki jawaban dari rincian hasil
+
+Pada 2026-12-09, rincian jawaban di halaman Hasil & analisis menambahkan aksi **Perbaiki** di setiap nomor agar petugas dapat mengubah hasil setelah mencocokkan scan manual. Editor menyediakan satu pilihan untuk PG dan Bagian C, beberapa ceklis untuk MCMA, opsi tandai kosong, nama petugas, serta catatan opsional. Penyimpanan mencatat perubahan di log verifikasi dan menghitung ulang nilai lembar. Koreksi eksplisit menjadi contoh pembelajaran OMR; pembacaan blok otomatis tetap bukan label manual. Build Go, binding, dan frontend diperlukan sebelum diuji di aplikasi.
+
+## 59. Tampilkan dan ubah tautan siswa dari hasil
+
+Pada 2026-12-09, tabel Hasil & analisis kini menampilkan nama siswa yang ditautkan ke tiap lembar. Tombol **Ubah siswa** membuka pilihan dari daftar siswa, termasuk melepas tautan, menyimpan perubahan, atau membuka Data siswa untuk mengelola identitas. Backend hasil menyertakan ID dan nama siswa. Build Go, binding Wails, dan frontend diperlukan sebelum digunakan.
+
+## 60. Opsi kosong di kontrol verifikasi PG
+
+Pada 2026-12-10, kontrol pilihan Bagian A pada Verifikasi menambahkan radio **Kosong** tepat setelah pilihan E. Memilih opsi ini mengosongkan pilihan A-E dan mengaktifkan simpan verifikasi sebagai respons kosong, tercatat dengan nama petugas seperti pilihan jawaban lainnya. Opsi hanya tampil untuk PG; MCMA dan Bagian C tetap menggunakan kontrol khusus masing-masing. Build frontend perlu dijalankan sebelum digunakan.
+
+## 55. Jawaban kosong masuk antrean verifikasi
+
+Pada 2026-12-09, pengguna meminta jawaban yang terbaca kosong ikut diperiksa. Pembacaan tanpa pilihan terdeteksi kini berstatus `review` dan masuk antrean Verifikasi, dengan alasan agar petugas memastikan apakah jawaban memang sengaja kosong. Petugas masih dapat menandainya sebagai kosong pada proses verifikasi; barulah status akhir menjadi `blank`. Build Go perlu dijalankan sebelum menguji alur.
+
+## 53. Potongan resolusi tinggi per bagian jawaban
+
+Sebagai langkah awal menyiapkan data visual untuk pembelajaran OMR, unggahan PDF kini dirender lokal hingga 600 DPI (dibatasi 48 megapiksel per halaman). Preview halaman pertama dipotong menjadi tiga gambar berdasarkan rentang ROI template: A/PG single, B/PG campuran, dan C/Kompleks, dengan margin tambahan agar label serta baris tanda tetap terlihat. PNG/JPG memakai resolusi asli sumber dan tidak diinterpolasi. Seluruh halaman PDF yang diimpor juga menggunakan render sampai 600 DPI untuk pembacaan OMR.
+
+Saat ini tiga potongan ditampilkan sebagai preview dan belum disimpan sebagai dataset pelatihan. Perlu diperiksa dengan PDF fisik bahwa posisi potongan sesuai; jika pengguna mengirim koreksi, sesuaikan margin/ROI sebelum menjadikannya sumber label. Build frontend berhasil; validasi visual pada PDF pengguna belum dilakukan.
+
+Pembacaan otomatis yang sudah ada memakai hasil preprocessing threshold biner seluruh halaman (`processed.BinaryPNG`) sebagai masukan OMR. Tiga potongan yang tampil sebelum impor dibuat dari gambar sumber beresolusi tinggi untuk preview; potongan itu belum menjadi jalur pembacaan terpisah.

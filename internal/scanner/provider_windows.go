@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	wiaDeviceScanner        = 2
+	wiaDeviceScanner        = 1
 	wiaIntentGray           = 0x10002
 	wiaPropertyIntent       = 6146
 	wiaPropertyXRes         = 6147
@@ -24,9 +24,9 @@ const (
 	wiaPropertyYPos         = 6150
 	wiaPropertyXExtent      = 6151
 	wiaPropertyYExtent      = 6152
-	wiaPropertyOrientation  = 6153
-	wiaOrientationPortrait  = 1
-	wiaOrientationLandscape = 2
+	wiaPropertyOrientation  = 6156
+	wiaOrientationPortrait  = 0
+	wiaOrientationLandscape = 1
 	pngFormatID             = "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}"
 )
 
@@ -321,18 +321,37 @@ func setItemProperty(item *ole.IDispatch, propertyID, value int) error {
 		return err
 	}
 	defer properties.Release()
-	propertyValue, err := oleutil.GetProperty(properties, "Item", propertyID)
+	countValue, err := oleutil.GetProperty(properties, "Count")
 	if err != nil {
 		return err
 	}
-	defer propertyValue.Clear()
-	property := propertyValue.ToIDispatch()
-	if property == nil {
-		return errors.New("properti tidak tersedia pada driver")
+	count := int(countValue.Val)
+	countValue.Clear()
+	for index := 1; index <= count; index++ {
+		propertyValue, err := oleutil.GetProperty(properties, "Item", index)
+		if err != nil {
+			return fmt.Errorf("baca properti scanner %d: %w", index, err)
+		}
+		property := propertyValue.ToIDispatch()
+		if property == nil {
+			propertyValue.Clear()
+			continue
+		}
+		currentID, err := intProperty(property, "PropertyID")
+		if err != nil {
+			propertyValue.Clear()
+			return fmt.Errorf("baca ID properti scanner %d: %w", index, err)
+		}
+		if currentID != int64(propertyID) {
+			propertyValue.Clear()
+			continue
+		}
+		updated, err := oleutil.PutProperty(property, "Value", value)
+		if updated != nil {
+			updated.Clear()
+		}
+		propertyValue.Clear()
+		return err
 	}
-	updated, err := oleutil.PutProperty(property, "Value", value)
-	if updated != nil {
-		updated.Clear()
-	}
-	return err
+	return fmt.Errorf("properti %d tidak tersedia pada driver", propertyID)
 }

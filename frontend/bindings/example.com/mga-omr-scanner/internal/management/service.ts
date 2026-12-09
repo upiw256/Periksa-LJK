@@ -28,8 +28,16 @@ import * as template$0 from "../template/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function AssignScannedSheetStudent(sheetID: number, studentID: number): $CancellablePromise<$models.ScanOutput> {
+    return $Call.ByID(3346174154, sheetID, studentID);
+}
+
 export function ChooseStudentImportFile(): $CancellablePromise<string> {
     return $Call.ByID(1441076516);
+}
+
+export function ClearOMRLearningData(): $CancellablePromise<void> {
+    return $Call.ByID(2307257758);
 }
 
 export function CreateExam(input: exams$0.Input): $CancellablePromise<exams$0.Exam> {
@@ -44,24 +52,64 @@ export function DeleteExam(id: number): $CancellablePromise<void> {
     return $Call.ByID(1339403501, id);
 }
 
+export function DeleteScanHistory(examID: number): $CancellablePromise<void> {
+    return $Call.ByID(549902745, examID);
+}
+
 export function DeleteStudent(id: number): $CancellablePromise<void> {
     return $Call.ByID(1464593617, id);
+}
+
+export function DownloadAnswerKeyTemplate(examID: number): $CancellablePromise<$models.AnswerKeyExcelDownload> {
+    return $Call.ByID(3767574924, examID);
+}
+
+export function DownloadGradingResultsExcel(examID: number): $CancellablePromise<$models.AnswerKeyExcelDownload> {
+    return $Call.ByID(2181199070, examID);
+}
+
+export function DownloadStudentImportTemplate(): $CancellablePromise<$models.AnswerKeyExcelDownload> {
+    return $Call.ByID(2502805087);
+}
+
+export function GetAnswerCrops(sheetID: number, sectionCode: string, questionNumber: number, subquestionNumber: number): $CancellablePromise<$models.AnswerCrop[] | null> {
+    return $Call.ByID(3449104112, sheetID, sectionCode, questionNumber, subquestionNumber);
 }
 
 export function GetAnswerKey(examID: number): $CancellablePromise<answerkeys$0.AnswerKey> {
     return $Call.ByID(1033981616, examID);
 }
 
+export function GetComplexQuestionCrop(sheetID: number, questionNumber: number): $CancellablePromise<string> {
+    return $Call.ByID(20136183, sheetID, questionNumber);
+}
+
 export function GetExamTemplateDefinition(examID: number): $CancellablePromise<template$0.Definition> {
     return $Call.ByID(3737290703, examID);
+}
+
+export function GetOMRLearningStatus(): $CancellablePromise<$models.OMRLearningStatus[] | null> {
+    return $Call.ByID(1683261543);
+}
+
+export function GetScannedImageBatch(examID: number, batchKey: string, totalPages: number): $CancellablePromise<$models.ScanBatchState> {
+    return $Call.ByID(1988673530, examID, batchKey, totalPages);
 }
 
 export function GetScannedSheet(sheetID: number): $CancellablePromise<$models.ScanOutput> {
     return $Call.ByID(168698060, sheetID);
 }
 
+export function GetStudentAnswerDetails(sheetID: number): $CancellablePromise<$models.StudentAnswerDetail[] | null> {
+    return $Call.ByID(4212702038, sheetID);
+}
+
 export function GradeScannedSheet(sheetID: number): $CancellablePromise<grading$0.Result> {
     return $Call.ByID(1966482771, sheetID);
+}
+
+export function ImportAnswerKeyExcel(input: $models.AnswerKeyExcelInput): $CancellablePromise<answerkeys$0.AnswerKey> {
+    return $Call.ByID(2368797664, input);
 }
 
 export function ImportScannedImage(input: $models.ImportedScanInput): $CancellablePromise<$models.ScanOutput> {
@@ -96,12 +144,47 @@ export function ListTemplates(): $CancellablePromise<exams$0.Template[] | null> 
     return $Call.ByID(4283926580);
 }
 
+export function ListVerificationQueue(examID: number): $CancellablePromise<$models.VerificationQueueItem[] | null> {
+    return $Call.ByID(3236136645, examID);
+}
+
+export function OMRLearningEnabled(): $CancellablePromise<boolean> {
+    return $Call.ByID(248893116);
+}
+
+export function PrepareScannedImageBatch(examID: number, batchKey: string, sourceName: string, totalPages: number): $CancellablePromise<$models.ScanBatchState> {
+    return $Call.ByID(2544690731, examID, batchKey, sourceName, totalPages);
+}
+
+/**
+ * ReadManualSection remaps the selected full answer block onto the template's relative layout.
+ */
+export function ReadManualSection(input: $models.ManualSectionInput): $CancellablePromise<$models.ScanOutput> {
+    return $Call.ByID(68529198, input);
+}
+
 export function SaveAnswerKey(examID: number, expectedItemCount: number, items: answerkeys$0.ItemInput[] | null): $CancellablePromise<answerkeys$0.AnswerKey> {
     return $Call.ByID(1143322929, examID, expectedItemCount, items);
 }
 
+export function SaveManualAnswer(input: $models.ManualAnswerInput): $CancellablePromise<$models.ScanOutput> {
+    return $Call.ByID(2868141048, input);
+}
+
+export function SaveVerifiedAnswer(input: $models.VerifiedAnswerInput): $CancellablePromise<$models.ScanOutput> {
+    return $Call.ByID(2027533942, input);
+}
+
 export function ScanSheet(input: $models.ScanInput): $CancellablePromise<$models.ScanOutput> {
     return $Call.ByID(2837022403, input);
+}
+
+export function SetOMRLearningEnabled(enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(151237026, enabled);
+}
+
+export function SetScannedImageBatchStudent(sessionID: number, studentID: number): $CancellablePromise<void> {
+    return $Call.ByID(4281035493, sessionID, studentID);
 }
 
 export function UpdateExam(id: number, input: exams$0.Input): $CancellablePromise<exams$0.Exam> {

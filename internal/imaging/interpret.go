@@ -269,6 +269,33 @@ func (r *AnswerReading) deriveStatus(baselines map[string]float64) {
 			uncertain++
 		}
 	}
+	// Pada Bagian C, dua kolom adalah satu pasangan jawaban per pernyataan.
+	// Kotak cetak dan garis tabel dapat membuat kedua skor melewati ambang
+	// rendah; buang kolom yang lebih lemah hanya jika selisihnya meyakinkan.
+	// Dua tanda dengan skor berdekatan tetap ditampilkan untuk verifikasi.
+	if r.SectionCode == "C" && len(r.Options) == 2 && marked == 2 {
+		deltas := [2]float64{
+			r.Options[0].MarkScore - baselineFor(r.Options[0]),
+			r.Options[1].MarkScore - baselineFor(r.Options[1]),
+		}
+		winner := 0
+		if deltas[1] > deltas[0] {
+			winner = 1
+		}
+		loser := 1 - winner
+		if deltas[winner] >= 0.12 && deltas[winner]-deltas[loser] >= 0.08 {
+			r.Options[loser].Marked = false
+			r.Options[loser].Uncertain = false
+			marked = 1
+			uncertain = 0
+		}
+		r.SelectedAnswers = r.SelectedAnswers[:0]
+		for _, option := range r.Options {
+			if option.Marked || option.Uncertain {
+				r.SelectedAnswers = append(r.SelectedAnswers, option.OptionCode)
+			}
+		}
+	}
 	// PG and true/false rows have one answer. One candidate is accepted even if
 	// printed letters leave weak residual ink in neighboring options; multiple
 	// candidates remain review cases. MCMA keeps every independently checked box.

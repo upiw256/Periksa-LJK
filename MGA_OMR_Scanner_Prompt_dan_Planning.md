@@ -1392,6 +1392,10 @@ Pada 2026-12-09, tabel Hasil & analisis kini menampilkan nama siswa yang ditautk
 
 Pada 2026-12-10, kontrol pilihan Bagian A pada Verifikasi menambahkan radio **Kosong** tepat setelah pilihan E. Memilih opsi ini mengosongkan pilihan A-E dan mengaktifkan simpan verifikasi sebagai respons kosong, tercatat dengan nama petugas seperti pilihan jawaban lainnya. Opsi hanya tampil untuk PG; MCMA dan Bagian C tetap menggunakan kontrol khusus masing-masing. Build frontend perlu dijalankan sebelum digunakan.
 
+## 61. Baca pasangan kolom Benar/Salah Bagian C
+
+Pada 2026-12-10, pembacaan Bagian C memperlakukan kolom Benar dan Salah sebagai pasangan terpisah untuk setiap pernyataan. Jika kedua skor terdeteksi, aplikasi hanya memilih kolom dengan skor kuat dan selisih yang meyakinkan; dua tanda dengan skor berdekatan tetap masuk verifikasi. Potongan tiap kolom tetap tersedia agar petugas dapat memeriksa tanda pada baris yang sama. Perubahan ini menekan deteksi ganda dari garis tabel/kotak cetak tanpa menghapus kasus tanda ganda yang ambigu. Hasilnya perlu dicoba pada scan fisik, khususnya contoh koreksi/coretan.
+
 ## 55. Jawaban kosong masuk antrean verifikasi
 
 Pada 2026-12-09, pengguna meminta jawaban yang terbaca kosong ikut diperiksa. Pembacaan tanpa pilihan terdeteksi kini berstatus `review` dan masuk antrean Verifikasi, dengan alasan agar petugas memastikan apakah jawaban memang sengaja kosong. Petugas masih dapat menandainya sebagai kosong pada proses verifikasi; barulah status akhir menjadi `blank`. Build Go perlu dijalankan sebelum menguji alur.

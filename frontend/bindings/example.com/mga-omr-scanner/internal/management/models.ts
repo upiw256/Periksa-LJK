@@ -72,6 +72,13 @@ export interface ManualAnswerInput {
     "reason": string;
 }
 
+export interface ManualColumnAdjustment {
+    "questionNumber": number;
+    "optionCode": string;
+    "offsetXPercent": number;
+    "widthPercent": number;
+}
+
 export interface ManualSectionInput {
     "sheetId": number;
     "sectionCode": string;
@@ -79,6 +86,7 @@ export interface ManualSectionInput {
     "regionY": number;
     "regionWidth": number;
     "regionHeight": number;
+    "columnAdjustments": ManualColumnAdjustment[] | null;
     "actorName": string;
     "reason": string;
 }

@@ -1407,3 +1407,29 @@ Sebagai langkah awal menyiapkan data visual untuk pembelajaran OMR, unggahan PDF
 Saat ini tiga potongan ditampilkan sebagai preview dan belum disimpan sebagai dataset pelatihan. Perlu diperiksa dengan PDF fisik bahwa posisi potongan sesuai; jika pengguna mengirim koreksi, sesuaikan margin/ROI sebelum menjadikannya sumber label. Build frontend berhasil; validasi visual pada PDF pengguna belum dilakukan.
 
 Pembacaan otomatis yang sudah ada memakai hasil preprocessing threshold biner seluruh halaman (`processed.BinaryPNG`) sebagai masukan OMR. Tiga potongan yang tampil sebelum impor dibuat dari gambar sumber beresolusi tinggi untuk preview; potongan itu belum menjadi jalur pembacaan terpisah.
+
+## 62. Overlay area pada hasil Threshold Otsu
+
+Pada 2026-12-10, pengguna meminta overlay pemetaan ROI ditampilkan di atas gambar **Threshold Otsu**. Overlay baru dan overlay lembar tersimpan kini dibuat dari PNG biner yang sama dengan masukan pembacaan OMR, bukan grayscale. Caption preview menyebut sumber threshold secara eksplisit. Saat lembar lama dibuka, overlay dihitung ulang dari threshold tersimpan agar tidak perlu impor ulang. Build Go dan frontend perlu dijalankan sebelum perubahan dicoba.
+
+## 63. Pemilihan blok manual pada Threshold Otsu dengan overlay template
+
+Pada 2026-12-10, pemilih blok manual memakai gambar **Threshold Otsu**. Setelah pengguna menarik seleksi A/PG, B/PG campuran, atau C/Kompleks, area opsi template ditampilkan sebagai overlay yang dipetakan ke blok tersebut. Seleksi dapat digeser dengan pointer atau tombol panah (Shift untuk langkah lebih besar) sebelum tombol baca dijalankan; perubahan posisi dipakai langsung untuk pemetaan OMR. Build frontend perlu dijalankan dan posisi overlay perlu dicocokkan pada scan fisik.
+
+## 64. Arah kolom kategori dan lebar ROI kanan Bagian C
+
+Pada 2026-12-10, crop verifikasi Bagian C menegaskan bahwa kolom kiri adalah jawaban pertama pada template (Benar/Sesuai) dan kolom kanan adalah jawaban kedua (Salah/Tidak Sesuai). Untuk overlay seleksi blok serta pembacaan/crop manual pada soal 8, 14, dan 20, sisi kanan ROI pilihan kedua diperlebar 4 pt agar mencapai kolom jawaban. Hasilnya perlu dicocokkan dengan scan fisik, terutama agar tidak mengambil garis tabel atau sel sebelah.
+
+## 65. Ubah ukuran blok dan zoom saat menyelaraskan overlay
+
+Pada 2026-12-10, pemilih blok manual memungkinkan kotak seleksi dipindahkan dan diubah ukurannya melalui pegangan pada delapan sisi/sudut. Kontrol zoom 100--400% memperbesar gambar Threshold Otsu dalam area gulir; posisi seleksi tetap memakai koordinat relatif halaman sehingga pemetaan OMR mengikuti batas setelah disesuaikan. Petugas dapat memakai tombol panah untuk pergeseran halus. Build frontend perlu dijalankan dan penyesuaian perlu dicocokkan pada scan fisik.
+
+Pada 2026-12-10, setelah pegangan seret dilaporkan sulit dipaskan, kontrol numerik Kiri, Atas, Lebar, dan Tinggi ditambahkan dalam satuan persen halaman. Perubahan angka memperbarui seleksi serta overlay merah secara langsung dan nilai seleksi terbaru dikirim sebagai koordinat pembacaan manual. Gunakan kontrol ini untuk penyelarasan presisi pada kondisi pointer yang sulit.
+
+## 66. Penyetelan overlay per kolom opsi
+
+Pada 2026-12-10, pengguna meminta tiap kolom opsi dapat diatur sendiri. Untuk setiap kolom A-E, 1-5, atau kategori kiri/kanan sesuai bagian yang dipilih, panel menyediakan nilai **Geser** horizontal dan **Lebar** dalam persen dari blok. Perubahan langsung memperbarui garis overlay; setelan disimpan lokal per lembar dan dikirim ke pembacaan manual, sehingga setiap kolom dapat diselaraskan tanpa menggeser kolom tetangganya. Backend memvalidasi kode kolom dan membatasi perubahan masing-masing ke -10% hingga +10%. Build Go dan frontend perlu dijalankan.
+
+## 67. Penyetelan kolom khusus soal 29 dan 35
+
+Pada 2026-12-10, kolom overlay untuk soal Kompleks 29 dan 35 dapat disetel masing-masing, terpisah dari setelan umum dan satu sama lain. Pengaturan khusus per nomor mengubah posisi/lebar overlay dan pemetaan OMR hanya untuk nomor tersebut; nomor lain tetap memakai setelan umum. Build Go dan frontend perlu dijalankan.

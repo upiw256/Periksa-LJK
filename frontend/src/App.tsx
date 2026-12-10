@@ -1,4 +1,4 @@
-import { FormEvent, Fragment, ReactNode, type ChangeEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
+import { FormEvent, Fragment, ReactNode, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
 import * as Management from '../bindings/example.com/mga-omr-scanner/internal/management/service'
 import type { Student, Input as StudentInput } from '../bindings/example.com/mga-omr-scanner/internal/students/models'
 import type { Exam, Input as ExamInput, Template } from '../bindings/example.com/mga-omr-scanner/internal/exams/models'
@@ -695,7 +695,7 @@ function ScanPage() {
           <div className="grid gap-4 lg:grid-cols-2">
             <figure><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Scan asli · file sumber</figcaption><div className="grid min-h-[280px] place-items-center border border-[#71817b] bg-[#101719] p-3"><img src={result.preview} alt="Scan asli lembar jawaban" className="max-h-[60vh] max-w-full object-contain" /></div></figure>
             <figure><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Threshold Otsu · nilai {result.threshold}</figcaption><div className="grid min-h-[280px] place-items-center border border-[#71817b] bg-[#101719] p-3"><img src={result.processedPreview} alt="Hasil threshold hitam putih untuk pemeriksaan awal" className="max-h-[60vh] max-w-full object-contain" /></div></figure>
-            <figure className="lg:col-span-2"><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Overlay area jawaban · pemetaan berdasarkan ukuran template</figcaption><div className="grid min-h-[280px] place-items-center border border-[#71817b] bg-[#101719] p-3"><img src={result.overlayPreview} alt="Overlay 190 area jawaban dari template pada scan" className="max-h-[55vh] max-w-full object-contain" /></div></figure>
+            <figure className="lg:col-span-2"><figcaption className="mb-2 text-xs font-medium text-[#dce5e0]">Overlay area jawaban pada hasil Threshold Otsu · pemetaan berdasarkan ukuran template</figcaption><div className="grid min-h-[280px] place-items-center border border-[#71817b] bg-[#101719] p-3"><img src={result.overlayPreview} alt="Overlay 190 area jawaban pada gambar Threshold Otsu" className="max-h-[55vh] max-w-full object-contain" /></div></figure>
           </div>
           <p className="mt-3 text-xs leading-5 text-[#bac7c2]">Overlay memakai skala penuh halaman; kemiringan kecil dikoreksi otomatis. Deteksi batas kertas, perspektif, dan ketepatan area tetap perlu diverifikasi pada scan fisik.</p>
           <p className="mt-2 text-xs text-[#dce5e0]" role="status">{result.rotationApplied ? `Koreksi kemiringan diterapkan (${result.skewDegrees.toFixed(2)}°).` : 'Tidak ada koreksi kemiringan otomatis yang diterapkan.'}</p>
@@ -860,7 +860,7 @@ function VerificationPage() {
               <nav className="border-b border-[#71817b] lg:border-b-0 lg:border-r" aria-label="Jawaban ambigu pada lembar ini"><ul className="divide-y divide-[#34413d]">{activeAnswers.map((answer) => { const key = `${answer.sectionCode}/${answer.questionNumber}/${answer.subquestionNumber}`; return <li key={key}><button type="button" aria-current={activeKey === key ? 'true' : undefined} onClick={() => selectReading(answer)} className={`min-h-12 w-full px-4 py-3 text-left text-xs hover:bg-[#1b2727] ${activeKey === key ? 'bg-[#1d3028] text-white' : 'text-[#e1eae5]'}`}><span className="font-mono">{answer.sectionCode}-{answer.questionNumber}{answer.subquestionNumber ? `.${answer.subquestionNumber}` : ''}</span><span className="ml-2 text-[11px] text-[#f1ddb9]">{answer.reason || 'Perlu diperiksa'}</span></button></li>})}</ul></nav>
               {activeAnswer && <div className="min-w-0 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-xs text-[#c6efd1]">{activeAnswer.sectionCode}-{activeAnswer.questionNumber}{activeAnswer.subquestionNumber ? `.${activeAnswer.subquestionNumber}` : ''}</p><p className="mt-1 text-xs leading-5 text-[#f1ddb9]">Alasan sistem: {activeAnswer.reason || 'Tanda tidak meyakinkan.'}</p><p className="mt-1 text-xs text-[#bdc9c4]">Pilihan sistem: {detectedAnswers.map((code) => activeOptions.find((option) => option.optionCode === code)?.optionLabel ?? code).join(', ') || 'Tidak ada pilihan terbaca'} · keyakinan {Math.round(activeAnswer.confidence * 100)}%</p>{activeAnswer.sectionCode !== 'B' && detectedAnswers.length > 1 && <p className="mt-2 text-xs text-[#f1ddb9]" role="status">Sistem mendeteksi beberapa pilihan. Pilih satu jawaban yang benar menurut lembar.</p>}</div><span className="border border-[#c68d72] px-2 py-1 font-mono text-[10px] text-[#f1ddb9]">PERLU VERIFIKASI</span></div>
                 {activeAnswer.sectionCode === 'C' && <figure className="mt-4 border border-[#9eb8aa] bg-[#101719] p-3"><figcaption className="mb-2 text-xs font-semibold text-[#e1eae5]">Soal C-{activeAnswer.questionNumber} · seluruh tabel pernyataan</figcaption>{complexQuestionCrop ? <img src={complexQuestionCrop} alt={`Seluruh tabel jawaban kompleks soal ${activeAnswer.questionNumber}`} className="mx-auto max-h-[420px] max-w-full object-contain" /> : <p className="text-xs text-[#bdc9c4]" role="status">Memuat crop satu soal…</p>}</figure>}
-                <div className="mt-4"><h4 className="text-xs font-semibold text-[#e1eae5]">Crop tiap area pilihan · pernyataan {activeAnswer.sectionCode === 'C' ? activeAnswer.subquestionNumber : ''}</h4>{crops.length === 0 ? <p className="mt-2 text-xs text-[#bdc9c4]" role="status">{activeOptions.length ? 'Memuat crop area…' : 'Pilihan area tidak tersedia.'}</p> : <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">{crops.map((crop) => { const detected = activeOptions.find((option) => option.optionCode === crop.optionCode); return <figure key={crop.optionCode} className={`border p-2 ${detected?.marked ? 'border-[#d8b775] bg-[#2a261d]' : 'border-[#71817b] bg-[#101719]'}`}><figcaption className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[#e1eae5]"><span>{crop.optionLabel || crop.optionCode}</span><span className="text-[10px] text-[#bdc9c4]">{detected?.marked ? 'Terbaca' : 'Kosong'}</span></figcaption><img src={crop.preview} alt={`Crop area pilihan ${crop.optionLabel || crop.optionCode}`} className="mx-auto max-h-24 max-w-full object-contain" /></figure>})}</div>}</div>
+                <div className="mt-4"><h4 className="text-xs font-semibold text-[#e1eae5]">Crop tiap area pilihan · pernyataan {activeAnswer.sectionCode === 'C' ? `${activeAnswer.subquestionNumber} · kiri ${activeOptions.find((option) => option.optionCode === '1')?.optionLabel ?? 'Benar'} · kanan ${activeOptions.find((option) => option.optionCode === '2')?.optionLabel ?? 'Salah'}` : ''}</h4>{crops.length === 0 ? <p className="mt-2 text-xs text-[#bdc9c4]" role="status">{activeOptions.length ? 'Memuat crop area…' : 'Pilihan area tidak tersedia.'}</p> : <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">{crops.map((crop) => { const detected = activeOptions.find((option) => option.optionCode === crop.optionCode); return <figure key={crop.optionCode} className={`border p-2 ${detected?.marked ? 'border-[#d8b775] bg-[#2a261d]' : 'border-[#71817b] bg-[#101719]'}`}><figcaption className="mb-1 flex items-center justify-between gap-2 text-[11px] text-[#e1eae5]"><span>{crop.optionLabel || crop.optionCode}</span><span className="text-[10px] text-[#bdc9c4]">{detected?.marked ? 'Terbaca' : 'Kosong'}</span></figcaption><img src={crop.preview} alt={`Crop area pilihan ${crop.optionLabel || crop.optionCode}`} className="mx-auto max-h-24 max-w-full object-contain" /></figure>})}</div>}</div>
                 <fieldset className="mt-5 border-t border-[#34413d] pt-4"><legend className="text-xs font-semibold text-[#e1eae5]">Tetapkan jawaban yang benar menurut lembar</legend><div className="mt-2 flex flex-wrap gap-2">{activeOptions.map((option) => { const checked = selectedAnswers.includes(option.optionCode); const single = activeAnswer.sectionCode !== 'B'; return <label key={option.optionCode} className={`flex min-h-11 cursor-pointer items-center gap-2 border px-3 py-2 text-sm ${checked ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#e1eae5]'}`}><input className={`h-4 w-4 accent-[#b4ebc5] ${single ? 'rounded-full' : ''}`} type={single ? 'radio' : 'checkbox'} name={`verify-${scan.sheetId}-${activeKey}`} value={option.optionCode} checked={checked} onChange={(event) => toggleChoice(option.optionCode, event.target.checked)} /><span>{option.optionLabel || option.optionCode}</span>{option.marked && <span className="text-[10px] text-[#f1ddb9]">terdeteksi</span>}</label>})}{activeAnswer.sectionCode === 'A' && <label className={`flex min-h-11 cursor-pointer items-center gap-2 border px-3 py-2 text-sm ${emptyChoiceSelected ? 'border-[#9edbb2] bg-[#1d3028] text-[#e1f5e7]' : 'border-[#71817b] bg-[#101719] text-[#e1eae5]'}`}><input className="h-4 w-4 accent-[#b4ebc5]" type="radio" name={`verify-${scan.sheetId}-${activeKey}`} value="blank" checked={emptyChoiceSelected} onChange={() => { setSelectedAnswers([]); setEmptyChoiceSelected(true) }} />Kosong</label>}</div></fieldset>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium text-[#dce5e0]">Nama petugas<input className={`${inputClass} mt-1.5`} value={actorName} maxLength={160} onChange={(event) => setActorName(event.target.value)} autoComplete="name" required /></label><label className="block text-xs font-medium text-[#dce5e0]">Catatan verifikasi <span className="font-normal text-[#bdc9c4]">(opsional)</span><input className={`${inputClass} mt-1.5`} value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder="Contoh: pilihan B terlihat dicoret" /></label></div>
                 <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={primaryButton} onClick={() => void saveAnswer(selectedAnswers)} disabled={saving || (selectedAnswers.length === 0 && !emptyChoiceSelected) || !actorName.trim()}>{saving ? 'Menyimpan…' : 'Simpan jawaban'}</button><button type="button" className={secondaryButton} onClick={() => void saveAnswer([])} disabled={saving || !actorName.trim()}>Tandai kosong</button></div>
@@ -880,8 +880,16 @@ function ManualImageReader({ result, template, onSaved }: {
 }) {
   type SectionCode = 'A' | 'B' | 'C'
   type Selection = { x: number; y: number; width: number; height: number }
+  type ResizeHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+  type ColumnAdjustment = { offsetXPercent: number; widthPercent: number }
   const [section, setSection] = useState<SectionCode>('A')
+  const [zoom, setZoom] = useState(1)
+  const columnStorageKey = `mga-omr-manual-columns-${result.sheetId}`
   const [selections, setSelections] = useState<Partial<Record<SectionCode, Selection>>>({})
+  const [columnAdjustments, setColumnAdjustments] = useState<Partial<Record<SectionCode, Record<string, ColumnAdjustment>>>>(() => {
+    try { return JSON.parse(window.localStorage.getItem(columnStorageKey) ?? '{}') as Partial<Record<SectionCode, Record<string, ColumnAdjustment>>> }
+    catch { return {} }
+  })
   const selection = selections[section] ?? null
   const [actor, setActor] = useState(() => window.localStorage.getItem('mga-omr-verification-actor') ?? '')
   const [reason, setReason] = useState('')
@@ -889,10 +897,36 @@ function ManualImageReader({ result, template, onSaved }: {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const imageFrame = useRef<HTMLDivElement>(null)
-  const dragStart = useRef<{ x: number; y: number } | null>(null)
+  const dragStart = useRef<{ x: number; y: number; mode: 'draw' | 'move' | 'resize'; selection?: Selection; handle?: ResizeHandle } | null>(null)
   const sectionNames: Record<SectionCode, string> = { A: 'PG', B: 'PG campuran', C: 'Kompleks' }
   const sectionAnswers = (result.answers ?? []).filter((answer) => answer.sectionCode === section)
   const areas = (template?.areas ?? []).filter((area) => area.section === section)
+  const columnOptions = Array.from(new Map(areas.map((area) => [area.optionCode, area.optionLabel])).entries()).map(([optionCode, optionLabel]) => ({ optionCode, optionLabel }))
+  const sectionAdjustments = columnAdjustments[section] ?? {}
+  const adjustmentKey = (questionNumber: number, optionCode: string) => `${questionNumber}:${optionCode}`
+  const getColumnAdjustment = (optionCode: string, questionNumber = 0) => sectionAdjustments[adjustmentKey(questionNumber, optionCode)] ?? (questionNumber ? sectionAdjustments[adjustmentKey(0, optionCode)] : undefined) ?? sectionAdjustments[optionCode] ?? { offsetXPercent: 0, widthPercent: 0 }
+  useEffect(() => { window.localStorage.setItem(columnStorageKey, JSON.stringify(columnAdjustments)) }, [columnAdjustments, columnStorageKey])
+  const overlayBounds = (() => {
+    if (areas.length === 0) return null
+    const firstCode = section === 'A' ? 'A' : '1'
+    const secondCode = section === 'A' ? 'B' : '2'
+    let leftPadding = 0
+    const first = areas.find((area) => area.optionCode === firstCode)
+    const second = first && areas.find((area) => area.questionNumber === first.questionNumber && area.subquestionNumber === first.subquestionNumber && area.optionCode === secondCode)
+    if (first && second) leftPadding = second.x - first.x
+    let topPadding = 0
+    if (section === 'C') {
+      const top = areas.find((area) => area.subquestionNumber === 1)
+      const next = top && areas.find((area) => area.questionNumber === top.questionNumber && area.subquestionNumber === 2 && area.optionCode === top.optionCode)
+      if (top && next) topPadding = next.y - top.y
+    }
+    const minX = Math.min(...areas.map((area) => area.x)) - leftPadding
+    const minY = Math.min(...areas.map((area) => area.y)) - topPadding
+    const rightPadding = (area: (typeof areas)[number]) => section === 'C' && [8, 14, 20].includes(area.questionNumber) && area.optionCode === '2' ? 4 : 0
+    const maxX = Math.max(...areas.map((area) => area.x + area.width + rightPadding(area)))
+    const maxY = Math.max(...areas.map((area) => area.y + area.height))
+    return { minX, minY, width: maxX - minX, height: maxY - minY }
+  })()
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
     return { x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) }
@@ -900,23 +934,86 @@ function ManualImageReader({ result, template, onSaved }: {
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    const start = point(event); dragStart.current = start
-    setSelections((current) => ({ ...current, [section]: { x: start.x, y: start.y, width: 0, height: 0 } }))
+    const start = point(event)
+    const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-resize]')?.dataset.resize as ResizeHandle | undefined
+    const insideSelection = selection && start.x >= selection.x && start.x <= selection.x + selection.width && start.y >= selection.y && start.y <= selection.y + selection.height
+    dragStart.current = { ...start, mode: handle ? 'resize' : insideSelection ? 'move' : 'draw', selection: (handle || insideSelection) ? selection ?? undefined : undefined, handle }
+    if (!handle && !insideSelection) setSelections((current) => ({ ...current, [section]: { x: start.x, y: start.y, width: 0, height: 0 } }))
     setError(''); setMessage('')
   }
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragStart.current) return
     const next = point(event), start = dragStart.current
-    setSelections((current) => ({ ...current, [section]: { x: Math.min(start.x, next.x), y: Math.min(start.y, next.y), width: Math.abs(next.x-start.x), height: Math.abs(next.y-start.y) } }))
+    if (start.mode === 'move' && start.selection) {
+      const moved = start.selection
+      const x = Math.max(0, Math.min(1 - moved.width, moved.x + next.x - start.x))
+      const y = Math.max(0, Math.min(1 - moved.height, moved.y + next.y - start.y))
+      setSelections((current) => ({ ...current, [section]: { ...moved, x, y } }))
+      return
+    }
+    if (start.mode === 'resize' && start.selection && start.handle) {
+      const original = start.selection
+      let left = original.x, right = original.x + original.width
+      let top = original.y, bottom = original.y + original.height
+      const minWidth = 0.02, minHeight = 0.01
+      if (start.handle.includes('w')) left = Math.max(0, Math.min(next.x, right - minWidth))
+      if (start.handle.includes('e')) right = Math.min(1, Math.max(next.x, left + minWidth))
+      if (start.handle.includes('n')) top = Math.max(0, Math.min(next.y, bottom - minHeight))
+      if (start.handle.includes('s')) bottom = Math.min(1, Math.max(next.y, top + minHeight))
+      setSelections((current) => ({ ...current, [section]: { x: left, y: top, width: right-left, height: bottom-top } }))
+      return
+    }
+    setSelections((current) => ({ ...current, [section]: { x: Math.min(start.x, next.x), y: Math.min(start.y, next.y), width: Math.abs(start.x-next.x), height: Math.abs(start.y-next.y) } }))
   }
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => { if (dragStart.current) { onPointerMove(event); dragStart.current = null } }
+  const onSelectionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!selection || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
+    event.preventDefault()
+    const step = event.shiftKey ? 0.01 : 0.002
+    const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
+    const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
+    setSelections((current) => ({ ...current, [section]: { ...selection, x: Math.max(0, Math.min(1-selection.width, selection.x+dx)), y: Math.max(0, Math.min(1-selection.height, selection.y+dy)) } }))
+  }
+  const updateSelectionValue = (field: keyof Selection, percent: number) => {
+    if (!selection || !Number.isFinite(percent)) return
+    const value = Math.max(0, Math.min(100, percent)) / 100
+    setSelections((current) => {
+      const existing = current[section]
+      if (!existing) return current
+      if (field === 'x') {
+        const x = Math.min(value, 1 - existing.width)
+        return { ...current, [section]: { ...existing, x } }
+      }
+      if (field === 'y') {
+        const y = Math.min(value, 1 - existing.height)
+        return { ...current, [section]: { ...existing, y } }
+      }
+      if (field === 'width') {
+        const width = Math.max(0.02, Math.min(value, 1 - existing.x))
+        return { ...current, [section]: { ...existing, width } }
+      }
+      const height = Math.max(0.01, Math.min(value, 1 - existing.y))
+      return { ...current, [section]: { ...existing, height } }
+    })
+  }
+  const updateColumnAdjustment = (optionCode: string, field: keyof ColumnAdjustment, percent: number, questionNumber = 0) => {
+    if (!Number.isFinite(percent)) return
+    const value = Math.max(-10, Math.min(10, percent))
+    const key = adjustmentKey(questionNumber, optionCode)
+    const inherited = getColumnAdjustment(optionCode, questionNumber)
+    setColumnAdjustments((current) => ({
+      ...current,
+      [section]: { ...(current[section] ?? {}), [key]: { ...inherited, ...(current[section]?.[key] ?? {}), [field]: value } },
+    }))
+  }
   const read = async () => {
     if (!selection || !template || busy) return
     if (!actor.trim()) { setError('Nama petugas wajib diisi.'); return }
     if (selection.width < 0.02 || selection.height < 0.01) { setError('Pilih seluruh blok jawaban, bukan satu baris.'); return }
     setBusy(true); setError(''); setMessage(''); window.localStorage.setItem('mga-omr-verification-actor', actor.trim())
     try {
-      const updated = await Management.ReadManualSection({ sheetId: result.sheetId, sectionCode: section, regionX: selection.x, regionY: selection.y, regionWidth: selection.width, regionHeight: selection.height, actorName: actor.trim(), reason: reason.trim() })
+      const adjustmentInputs = [0, ...(section === 'C' ? [29, 35] : [])].flatMap((questionNumber) => columnOptions.map((column) => ({ questionNumber, optionCode: column.optionCode, ...getColumnAdjustment(column.optionCode, questionNumber) })))
+      const updated = await Management.ReadManualSection({ sheetId: result.sheetId, sectionCode: section, regionX: selection.x, regionY: selection.y, regionWidth: selection.width, regionHeight: selection.height, columnAdjustments: adjustmentInputs, actorName: actor.trim(), reason: reason.trim() })
       onSaved(updated)
       const answers = (updated.answers ?? []).filter((answer) => answer.sectionCode === section)
       const reviewCount = answers.filter((answer) => answer.readingStatus === 'review').length
@@ -926,7 +1023,7 @@ function ManualImageReader({ result, template, onSaved }: {
     finally { setBusy(false) }
   }
   return <section className="mt-5 border border-[#71817b] bg-[#101719]" aria-labelledby="manual-image-reading-heading">
-    <div className="border-b border-[#71817b] px-4 py-3"><p className="font-mono text-[10px] tracking-[0.12em] text-[#b4ebc5]">PEMBACAAN MANUAL DARI GAMBAR</p><h4 id="manual-image-reading-heading" className="mt-1 text-sm font-semibold text-[#e1eae5]">Pilih satu blok jawaban</h4><p className="mt-1 text-xs leading-5 text-[#bdc9c4]">Pilih jenis, lalu tarik kotak mengelilingi seluruh tabel jawaban pada scan. Baca tiap blok secara bergantian; tata letak opsi dan nomor mengikuti template.</p></div>
+    <div className="border-b border-[#71817b] px-4 py-3"><p className="font-mono text-[10px] tracking-[0.12em] text-[#b4ebc5]">PEMBACAAN MANUAL DARI GAMBAR</p><h4 id="manual-image-reading-heading" className="mt-1 text-sm font-semibold text-[#e1eae5]">Pilih satu blok jawaban</h4><p className="mt-1 text-xs leading-5 text-[#bdc9c4]">Tarik untuk memilih seluruh tabel pada hasil Threshold Otsu. Geser blok terpilih untuk merapikan posisinya; garis overlay menunjukkan area opsi template yang akan dibaca.</p></div>
     <div className="grid gap-4 p-4 lg:grid-cols-[minmax(220px,0.34fr)_minmax(0,1fr)]">
       <div className="space-y-3">
         <label className="block text-xs font-medium text-[#dce5e0]">Jenis jawaban<select className={`${inputClass} mt-1.5`} value={section} onChange={(event) => { setSection(event.target.value as SectionCode); setError(''); setMessage('') }}><option value="A">PG</option><option value="B">PG campuran</option><option value="C">Kompleks</option></select></label>
@@ -937,7 +1034,47 @@ function ManualImageReader({ result, template, onSaved }: {
         {error && <p className="text-xs leading-5 text-[#ffe0d0]" role="alert">{error}</p>}{message && <p className="text-xs leading-5 text-[#c6efd1]" role="status">{message}</p>}
       </div>
       <div className="min-w-0 space-y-3">
-        <div><p className="mb-2 text-xs font-medium text-[#dce5e0]">Gambar scan ? tarik untuk menyeleksi seluruh blok {sectionNames[section]}</p><div className="grid min-h-64 place-items-center overflow-auto border border-[#71817b] bg-[#151e20] p-2"><div ref={imageFrame} className="relative inline-block max-w-full touch-none select-none cursor-crosshair" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}><img src={result.preview} alt="Pilih seluruh blok jawaban pada gambar scan" draggable={false} className="pointer-events-none block max-h-[65vh] max-w-full object-contain" />{selection && <div className="pointer-events-none absolute border-2 border-[#f1c96b] bg-[#f1c96b]/20" style={{ left: `${selection.x*100}%`, top: `${selection.y*100}%`, width: `${selection.width*100}%`, height: `${selection.height*100}%` }} />}</div></div><div className="mt-2 flex gap-2"><button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5 !text-xs`} onClick={() => setSelections((current) => ({ ...current, [section]: undefined }))} disabled={!selection}>Hapus seleksi {sectionNames[section]}</button><span className="self-center text-[11px] text-[#bdc9c4]">File scan asli tetap utuh. Seleksi blok lain tersimpan saat jenis diganti.</span></div></div>
+        <div>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs font-medium text-[#dce5e0]">Threshold Otsu · tarik untuk memilih blok {sectionNames[section]}; seret pegangan untuk mengubah ukuran.</p>
+            <label className="flex items-center gap-2 text-xs text-[#dce5e0]">Zoom
+              <input aria-label="Zoom gambar scan" type="range" min="1" max="4" step="0.25" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} className="w-32 accent-[#b4ebc5]" />
+              <output className="min-w-12 font-mono text-[#c6efd1]">{Math.round(zoom * 100)}%</output>
+            </label>
+          </div>
+          <div className="max-h-[65vh] overflow-auto border border-[#71817b] bg-[#151e20] p-2">
+            <div ref={imageFrame} role="group" aria-label={`Gambar Threshold Otsu dan seleksi blok ${sectionNames[section]}. Gunakan tombol panah untuk menggeser seleksi, Shift dan tombol panah untuk langkah lebih besar.`} tabIndex={selection ? 0 : -1} onKeyDown={onSelectionKeyDown} style={{ width: `${zoom * 100}%` }} className={`relative block touch-none select-none ${selection ? 'cursor-move focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#b4ebc5]' : 'cursor-crosshair'}`} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+              <img src={result.processedPreview} alt="Hasil Threshold Otsu untuk memilih blok jawaban" draggable={false} className="pointer-events-none block h-auto w-full max-w-none" />
+              {selection && <>
+                <div className="pointer-events-none absolute border-2 border-[#f1c96b] bg-[#f1c96b]/10" style={{ left: `${selection.x * 100}%`, top: `${selection.y * 100}%`, width: `${selection.width * 100}%`, height: `${selection.height * 100}%` }} />
+                {overlayBounds && areas.length > 0 && <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">{areas.map((area) => { const adjustment = getColumnAdjustment(area.optionCode, section === 'C' && [29, 35].includes(area.questionNumber) ? area.questionNumber : 0); return <rect key={area.id} x={(selection.x + (area.x - overlayBounds.minX) / overlayBounds.width * selection.width + adjustment.offsetXPercent / 100 * selection.width) * 1000} y={(selection.y + (area.y - overlayBounds.minY) / overlayBounds.height * selection.height) * 1000} width={((area.width + (section === 'C' && [8, 14, 20].includes(area.questionNumber) && area.optionCode === '2' ? 4 : 0)) / overlayBounds.width * selection.width + adjustment.widthPercent / 100 * selection.width) * 1000} height={area.height / overlayBounds.height * selection.height * 1000} fill="none" stroke="#ff653d" strokeWidth="1.4" />})}</svg>}
+                {[
+                  { id: 'nw', x: selection.x, y: selection.y, label: 'kiri atas' },
+                  { id: 'n', x: selection.x + selection.width / 2, y: selection.y, label: 'atas' },
+                  { id: 'ne', x: selection.x + selection.width, y: selection.y, label: 'kanan atas' },
+                  { id: 'e', x: selection.x + selection.width, y: selection.y + selection.height / 2, label: 'kanan' },
+                  { id: 'se', x: selection.x + selection.width, y: selection.y + selection.height, label: 'kanan bawah' },
+                  { id: 's', x: selection.x + selection.width / 2, y: selection.y + selection.height, label: 'bawah' },
+                  { id: 'sw', x: selection.x, y: selection.y + selection.height, label: 'kiri bawah' },
+                  { id: 'w', x: selection.x, y: selection.y + selection.height / 2, label: 'kiri' },
+                ].map((handle) => <span key={handle.id} data-resize={handle.id} aria-hidden="true" title={`Ubah batas ${handle.label}`} className="absolute z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 cursor-crosshair border-2 border-[#101719] bg-[#f1c96b]" style={{ left: `${handle.x * 100}%`, top: `${handle.y * 100}%` }} />)}
+              </>}
+            </div>
+          </div>
+          {selection && <fieldset className="mt-3 border border-[#34413d] p-3"><legend className="px-1 text-xs font-semibold text-[#e1eae5]">Posisi dan ukuran blok (%)</legend><p className="mb-2 text-[11px] text-[#bdc9c4]">Ubah nilai untuk menyelaraskan kotak seleksi dan seluruh overlay merah.</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <label className="block text-[11px] text-[#dce5e0]">Kiri<input className={`${inputClass} mt-1 !min-h-9 !px-2 !py-1 text-xs`} type="number" min="0" max={((1-selection.width)*100).toFixed(1)} step="0.1" value={(selection.x*100).toFixed(1)} onChange={(event) => updateSelectionValue('x', Number(event.target.value))} /></label>
+            <label className="block text-[11px] text-[#dce5e0]">Atas<input className={`${inputClass} mt-1 !min-h-9 !px-2 !py-1 text-xs`} type="number" min="0" max={((1-selection.height)*100).toFixed(1)} step="0.1" value={(selection.y*100).toFixed(1)} onChange={(event) => updateSelectionValue('y', Number(event.target.value))} /></label>
+            <label className="block text-[11px] text-[#dce5e0]">Lebar<input className={`${inputClass} mt-1 !min-h-9 !px-2 !py-1 text-xs`} type="number" min="2" max={((1-selection.x)*100).toFixed(1)} step="0.1" value={(selection.width*100).toFixed(1)} onChange={(event) => updateSelectionValue('width', Number(event.target.value))} /></label>
+            <label className="block text-[11px] text-[#dce5e0]">Tinggi<input className={`${inputClass} mt-1 !min-h-9 !px-2 !py-1 text-xs`} type="number" min="1" max={((1-selection.y)*100).toFixed(1)} step="0.1" value={(selection.height*100).toFixed(1)} onChange={(event) => updateSelectionValue('height', Number(event.target.value))} /></label>
+          </div><div className="mt-3 border-t border-[#34413d] pt-3"><h5 className="text-xs font-semibold text-[#e1eae5]">Penyetelan per kolom opsi</h5><p className="mt-1 text-[11px] text-[#bdc9c4]">Geser mengatur posisi kiri/kanan; Lebar memperlebar atau mempersempit kolom. Penyetelan umum berlaku ke semua nomor, lalu nomor khusus dapat diatur terpisah.</p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">{columnOptions.map((column) => { const adjustment = getColumnAdjustment(column.optionCode); return <fieldset key={column.optionCode} className="min-w-0 border border-[#34413d] p-2"><legend className="px-1 text-[11px] font-semibold text-[#e1eae5]">Semua nomor · Kolom {column.optionCode} · {column.optionLabel}</legend><div className="grid grid-cols-2 gap-2"><label className="text-[10px] text-[#bdc9c4]">Geser (% blok)<input className={`${inputClass} mt-1 !min-h-8 !px-2 !py-1 text-xs`} type="number" min="-10" max="10" step="0.1" value={adjustment.offsetXPercent} onChange={(event) => updateColumnAdjustment(column.optionCode, 'offsetXPercent', Number(event.target.value))} /></label><label className="text-[10px] text-[#bdc9c4]">Lebar (% blok)<input className={`${inputClass} mt-1 !min-h-8 !px-2 !py-1 text-xs`} type="number" min="-10" max="10" step="0.1" value={adjustment.widthPercent} onChange={(event) => updateColumnAdjustment(column.optionCode, 'widthPercent', Number(event.target.value))} /></label></div></fieldset>})}</div>
+            {section === 'C' && [29, 35].map((questionNumber) => <fieldset key={questionNumber} className="mt-3 border border-[#71817b] p-3"><legend className="px-1 text-xs font-semibold text-[#e1eae5]">Khusus soal {questionNumber}</legend><p className="text-[11px] text-[#bdc9c4]">Geser dan lebar kolom soal {questionNumber} berdiri sendiri; tidak mengubah soal lain.</p><div className="mt-2 grid gap-2 sm:grid-cols-2">{columnOptions.map((column) => { const adjustment = getColumnAdjustment(column.optionCode, questionNumber); return <fieldset key={column.optionCode} className="min-w-0 border border-[#34413d] p-2"><legend className="px-1 text-[11px] font-semibold text-[#e1eae5]">Kolom {column.optionCode} · {column.optionLabel}</legend><div className="grid grid-cols-2 gap-2"><label className="text-[10px] text-[#bdc9c4]">Geser (% blok)<input className={`${inputClass} mt-1 !min-h-8 !px-2 !py-1 text-xs`} type="number" min="-10" max="10" step="0.1" value={adjustment.offsetXPercent} onChange={(event) => updateColumnAdjustment(column.optionCode, 'offsetXPercent', Number(event.target.value), questionNumber)} /></label><label className="text-[10px] text-[#bdc9c4]">Lebar (% blok)<input className={`${inputClass} mt-1 !min-h-8 !px-2 !py-1 text-xs`} type="number" min="-10" max="10" step="0.1" value={adjustment.widthPercent} onChange={(event) => updateColumnAdjustment(column.optionCode, 'widthPercent', Number(event.target.value), questionNumber)} /></label></div></fieldset>})}</div></fieldset>)}
+          </div></fieldset>}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" className={`${secondaryButton} !min-h-9 !px-3 !py-1.5 !text-xs`} onClick={() => setSelections((current) => ({ ...current, [section]: undefined }))} disabled={!selection}>Hapus seleksi {sectionNames[section]}</button>
+            <span className="text-[11px] text-[#bdc9c4]">Geser bagian dalam kotak untuk memindahkan; seret titik kuning untuk mengatur ukuran. Zoom membantu menyelaraskan garis oranye.</span>
+          </div>
+        </div>
         <div className="border border-[#34413d]"><h5 className="border-b border-[#34413d] px-3 py-2 text-xs font-semibold text-[#e1eae5]">Respons bagian {sectionNames[section]} saat ini</h5><div className="max-h-48 overflow-auto"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-[#182123] text-[#bdc9c4]"><tr><th className="px-3 py-2">Nomor</th><th className="px-3 py-2">Terbaca</th><th className="px-3 py-2">Status</th></tr></thead><tbody>{sectionAnswers.map((answer) => <tr key={`${answer.questionNumber}-${answer.subquestionNumber}`} className="border-t border-[#34413d]"><td className="px-3 py-2">{answer.questionNumber}{answer.subquestionNumber ? `.${answer.subquestionNumber}` : ''}</td><td className="px-3 py-2">{answer.selectedAnswers?.join(', ') || '?'}</td><td className="px-3 py-2">{answer.readingStatus === 'review' ? 'Perlu verifikasi' : answer.readingStatus === 'blank' ? 'Kosong' : 'Terbaca'}</td></tr>)}</tbody></table>{sectionAnswers.length === 0 && <p className="px-3 py-3 text-xs text-[#bdc9c4]">Belum ada hasil tersimpan untuk bagian ini.</p>}</div></div>
       </div>
     </div>

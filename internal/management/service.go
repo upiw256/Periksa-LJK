@@ -290,6 +290,13 @@ func sectionTopPadding(areas []template.Area, section string) float64 {
 	return 0
 }
 
+func manualAreaRightPadding(section string, questionNumber int, optionCode string) float64 {
+	if section == "C" && optionCode == "2" && (questionNumber == 8 || questionNumber == 14 || questionNumber == 20) {
+		return 4
+	}
+	return 0
+}
+
 type ScanInput struct {
 	ExamID      int64  `json:"examId"`
 	SessionID   int64  `json:"sessionId"`
@@ -381,15 +388,23 @@ type ManualAnswerInput struct {
 	Reason            string   `json:"reason"`
 }
 
+type ManualColumnAdjustment struct {
+	QuestionNumber int     `json:"questionNumber"`
+	OptionCode     string  `json:"optionCode"`
+	OffsetXPercent float64 `json:"offsetXPercent"`
+	WidthPercent   float64 `json:"widthPercent"`
+}
+
 type ManualSectionInput struct {
-	SheetID      int64   `json:"sheetId"`
-	SectionCode  string  `json:"sectionCode"`
-	RegionX      float64 `json:"regionX"`
-	RegionY      float64 `json:"regionY"`
-	RegionWidth  float64 `json:"regionWidth"`
-	RegionHeight float64 `json:"regionHeight"`
-	ActorName    string  `json:"actorName"`
-	Reason       string  `json:"reason"`
+	SheetID           int64                    `json:"sheetId"`
+	SectionCode       string                   `json:"sectionCode"`
+	RegionX           float64                  `json:"regionX"`
+	RegionY           float64                  `json:"regionY"`
+	RegionWidth       float64                  `json:"regionWidth"`
+	RegionHeight      float64                  `json:"regionHeight"`
+	ColumnAdjustments []ManualColumnAdjustment `json:"columnAdjustments"`
+	ActorName         string                   `json:"actorName"`
+	Reason            string                   `json:"reason"`
 }
 
 // ReadManualSection remaps the selected full answer block onto the template's relative layout.
@@ -406,6 +421,20 @@ func (s *Service) ReadManualSection(input ManualSectionInput) (ScanOutput, error
 	}
 	if input.RegionX < 0 || input.RegionY < 0 || input.RegionWidth <= 0 || input.RegionHeight <= 0 || input.RegionX+input.RegionWidth > 1.001 || input.RegionY+input.RegionHeight > 1.001 {
 		return ScanOutput{}, errors.New("area pilihan harus berada di dalam gambar scan")
+	}
+	columnAdjustments := make(map[string]ManualColumnAdjustment, len(input.ColumnAdjustments))
+	for _, adjustment := range input.ColumnAdjustments {
+		validCode := false
+		switch section {
+		case "A":
+			validCode = strings.Contains("ABCDE", adjustment.OptionCode) && len(adjustment.OptionCode) == 1
+		case "B", "C":
+			validCode = adjustment.OptionCode == "1" || adjustment.OptionCode == "2" || (section == "B" && adjustment.OptionCode == "3") || (section == "B" && adjustment.OptionCode == "4") || (section == "B" && adjustment.OptionCode == "5")
+		}
+		if (adjustment.QuestionNumber < 0 || (section != "C" && adjustment.QuestionNumber != 0)) || !validCode || math.IsNaN(adjustment.OffsetXPercent) || math.IsInf(adjustment.OffsetXPercent, 0) || math.IsNaN(adjustment.WidthPercent) || math.IsInf(adjustment.WidthPercent, 0) || adjustment.OffsetXPercent < -10 || adjustment.OffsetXPercent > 10 || adjustment.WidthPercent < -10 || adjustment.WidthPercent > 10 {
+			return ScanOutput{}, errors.New("setelan kolom tidak valid; geser dan lebar harus antara -10% dan 10%")
+		}
+		columnAdjustments[fmt.Sprintf("%d:%s", adjustment.QuestionNumber, adjustment.OptionCode)] = adjustment
 	}
 	actor := strings.TrimSpace(input.ActorName)
 	if actor == "" || len(actor) > 160 {
@@ -440,8 +469,9 @@ func (s *Service) ReadManualSection(input ManualSectionInput) (ScanOutput, error
 		if len(areas) == 1 || area.Y < minY {
 			minY = area.Y
 		}
-		if area.X+area.Width > maxX {
-			maxX = area.X + area.Width
+		areaRight := area.X + area.Width + manualAreaRightPadding(section, area.QuestionNumber, area.OptionCode)
+		if areaRight > maxX {
+			maxX = areaRight
 		}
 		if area.Y+area.Height > maxY {
 			maxY = area.Y + area.Height
@@ -469,9 +499,15 @@ func (s *Service) ReadManualSection(input ManualSectionInput) (ScanOutput, error
 	}
 	remapped := make([]imaging.AnswerArea, 0, len(areas))
 	for _, a := range areas {
+		adjustment := columnAdjustments[fmt.Sprintf("%d:%s", a.QuestionNumber, a.OptionCode)]
+		if adjustment.OptionCode == "" {
+			adjustment = columnAdjustments["0:"+a.OptionCode]
+		}
+		x := input.RegionX + (a.X-minX)/(maxX-minX)*input.RegionWidth + adjustment.OffsetXPercent/100*input.RegionWidth
+		width := (a.Width+manualAreaRightPadding(section, a.QuestionNumber, a.OptionCode))/(maxX-minX)*input.RegionWidth + adjustment.WidthPercent/100*input.RegionWidth
 		remapped = append(remapped, imaging.AnswerArea{SectionCode: a.Section, QuestionNumber: a.QuestionNumber, SubquestionNumber: a.SubquestionNumber, OptionCode: a.OptionCode, OptionLabel: a.OptionLabel,
-			X: input.RegionX + (a.X-minX)/(maxX-minX)*input.RegionWidth, Y: input.RegionY + (a.Y-minY)/(maxY-minY)*input.RegionHeight,
-			Width: a.Width / (maxX - minX) * input.RegionWidth, Height: a.Height / (maxY - minY) * input.RegionHeight})
+			X: x, Y: input.RegionY + (a.Y-minY)/(maxY-minY)*input.RegionHeight,
+			Width: width, Height: a.Height / (maxY - minY) * input.RegionHeight})
 	}
 	readings, err := imaging.ReadAnswers(binary, 1, 1, remapped)
 	if err != nil {
@@ -955,7 +991,7 @@ func (s *Service) GetAnswerCrops(sheetID int64, sectionCode string, questionNumb
 		if area.Section == sectionCode && area.QuestionNumber == questionNumber && area.SubquestionNumber == subquestionNumber {
 			areas = append(areas, imaging.AnswerArea{SectionCode: area.Section, QuestionNumber: area.QuestionNumber,
 				SubquestionNumber: area.SubquestionNumber, OptionCode: area.OptionCode, OptionLabel: area.OptionLabel,
-				X: area.X, Y: area.Y, Width: area.Width, Height: area.Height})
+				X: area.X, Y: area.Y, Width: area.Width + manualAreaRightPadding(sectionCode, area.QuestionNumber, area.OptionCode), Height: area.Height})
 		}
 	}
 	manualRegion := regionX.Valid && regionY.Valid && regionWidth.Valid && regionHeight.Valid
@@ -972,8 +1008,9 @@ func (s *Service) GetAnswerCrops(sheetID int64, sectionCode string, questionNumb
 			if !found || area.Y < minY {
 				minY = area.Y
 			}
-			if area.X+area.Width > maxX {
-				maxX = area.X + area.Width
+			areaRight := area.X + area.Width + manualAreaRightPadding(sectionCode, area.QuestionNumber, area.OptionCode)
+			if areaRight > maxX {
+				maxX = areaRight
 			}
 			if area.Y+area.Height > maxY {
 				maxY = area.Y + area.Height
@@ -1854,9 +1891,18 @@ func (s *Service) getScannedSheet(sheetID int64, includeImages bool) (ScanOutput
 			return ScanOutput{}, fmt.Errorf("baca file scan tersimpan: %w", readErr)
 		}
 		overlayPath := strings.TrimSuffix(output.ProcessedPath, "-binary.png") + "-overlay.png"
-		overlay, readErr := os.ReadFile(overlayPath)
-		if readErr != nil {
-			return ScanOutput{}, fmt.Errorf("baca overlay tersimpan: %w", readErr)
+		regions := make([]imaging.Region, 0, len(definition.Areas))
+		for _, area := range definition.Areas {
+			regions = append(regions, imaging.Region{X: area.X, Y: area.Y, Width: area.Width, Height: area.Height})
+		}
+		overlay, overlayErr := imaging.TemplateOverlay(processed.BinaryPNG, definition.Page.Width, definition.Page.Height, regions)
+		if overlayErr != nil {
+			return ScanOutput{}, fmt.Errorf("buat overlay pada threshold tersimpan: %w", overlayErr)
+		}
+		if overlayPath != "-overlay.png" {
+			if writeErr := os.WriteFile(overlayPath, overlay, 0o600); writeErr != nil {
+				return ScanOutput{}, fmt.Errorf("simpan overlay threshold: %w", writeErr)
+			}
 		}
 		output.Preview = "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(original)
 		output.GrayscalePreview = "data:image/png;base64," + base64.StdEncoding.EncodeToString(processed.GrayscalePNG)
@@ -2190,7 +2236,7 @@ func (s *Service) storeScannedImage(sessionID int64, originalPath string, imageB
 	for _, area := range definition.Areas {
 		regions = append(regions, imaging.Region{X: area.X, Y: area.Y, Width: area.Width, Height: area.Height})
 	}
-	overlay, err := imaging.TemplateOverlay(processed.GrayscalePNG, definition.Page.Width, definition.Page.Height, regions)
+	overlay, err := imaging.TemplateOverlay(processed.BinaryPNG, definition.Page.Width, definition.Page.Height, regions)
 	if err != nil {
 		_, _ = s.db.Exec(`UPDATE scan_sessions SET status='failed', ended_at=CURRENT_TIMESTAMP WHERE id=?`, sessionID)
 		return ScanOutput{}, fmt.Errorf("buat overlay template: %w", err)

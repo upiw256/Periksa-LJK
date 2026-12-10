@@ -14,6 +14,7 @@ export type {
     ImportResult,
     ImportedScanInput,
     ManualAnswerInput,
+    ManualColumnAdjustment,
     ManualSectionInput,
     OMRLearningStatus,
     ScanBatchState,

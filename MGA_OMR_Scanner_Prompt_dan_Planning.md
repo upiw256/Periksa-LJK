@@ -1433,3 +1433,7 @@ Pada 2026-12-10, pengguna meminta tiap kolom opsi dapat diatur sendiri. Untuk se
 ## 67. Penyetelan kolom khusus soal 29 dan 35
 
 Pada 2026-12-10, kolom overlay untuk soal Kompleks 29 dan 35 dapat disetel masing-masing, terpisah dari setelan umum dan satu sama lain. Pengaturan khusus per nomor mengubah posisi/lebar overlay dan pemetaan OMR hanya untuk nomor tersebut; nomor lain tetap memakai setelan umum. Build Go dan frontend perlu dijalankan.
+
+## 68. Ringkasan Dashboard memakai data scan tersimpan
+
+Pada 2026-12-10, kartu Dashboard **Lembar dipindai**, **Perlu verifikasi**, dan **Sesi terbaru** tidak lagi memakai teks/angka placeholder. Dashboard memuat riwayat lembar dari setiap ujian, menjumlahkan lembar dan jawaban yang menunggu verifikasi, serta menampilkan sesi terbaru. Build frontend perlu dijalankan.
